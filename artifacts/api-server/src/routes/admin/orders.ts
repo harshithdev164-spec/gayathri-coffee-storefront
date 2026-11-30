@@ -7,11 +7,11 @@ import { requireAdmin, requirePermission } from "../../middlewares/require-admin
 import { shapeOrder, nextOrderIdentifiers } from "../../lib/order-shape";
 import { sendNotifications } from "../../lib/notify";
 import { sendOrderConfirmationEmail } from "../../lib/email";
-import { sendOrderConfirmedWhatsApp } from "../../lib/whatsapp";
+import { sendOrderConfirmedWhatsApp, sendAdminNewOrderAlert, sendPackingAlert } from "../../lib/whatsapp";
 import { getShiprocketLabelUrl, getShiprocketWalletBalance, isShiprocketConfigured } from "../../lib/shiprocket";
 import { shipOrderViaShiprocket } from "../../lib/shiprocket-ship";
 import { generateInvoicePdf } from "../../lib/invoice";
-import { updateOrderStatus } from "../../lib/order-transitions";
+import { updateOrderStatus, notifyOrderStatusTransition } from "../../lib/order-transitions";
 import { indiaPostTrackingUrl } from "../../lib/india-post";
 import { reconcileRazorpayPayments } from "../../lib/payment-reconcile";
 import { isRazorpayConfigured } from "../../lib/razorpay";
@@ -192,13 +192,15 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
     )
     .returning();
 
-  // Opt-in: the customer is standing in the shop or chatting with us already, so nothing is sent unless asked.
-  if (input.notifyCustomer) {
-    await sendNotifications(`offline order ${order.orderNumber}`, [
-      sendOrderConfirmationEmail(order, savedItems),
-      sendOrderConfirmedWhatsApp(order),
-    ]);
-  }
+  // Admin and packing alerts are automatic for every new offline order too.
+  // Customer confirmation remains opt-in because the customer may be standing in the shop.
+  await sendNotifications(`offline order ${order.orderNumber}`, [
+    sendAdminNewOrderAlert(order, savedItems),
+    sendPackingAlert(order, savedItems),
+    ...(input.notifyCustomer
+      ? [sendOrderConfirmationEmail(order, savedItems), sendOrderConfirmedWhatsApp(order)]
+      : []),
+  ]);
 
   await audit(res, "order.created", order.orderNumber, `offline order, total Rs ${order.total}`);
   res.status(201).json(shapeOrder(order, savedItems));
@@ -279,6 +281,9 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
     return;
   }
 
+  if (existing.status !== order.status) {
+    await notifyOrderStatusTransition(existing, order);
+  }
   await audit(res, "order.edited", order.orderNumber, `${order.source} order edited, total Rs ${existing.total} -> Rs ${order.total}`);
   res.json(shapeOrder(order, savedItems));
 });
