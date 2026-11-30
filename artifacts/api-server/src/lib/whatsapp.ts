@@ -107,12 +107,15 @@ export async function sendOrderConfirmedWhatsApp(order: Order): Promise<void> {
 }
 
 export async function sendOrderShippedWhatsApp(order: Order): Promise<void> {
-  if (!isWhatsAppConfigured() || !order.trackingUrl) return;
+  if (!isWhatsAppConfigured()) return;
   try {
     // India Post's page can't open a specific parcel, so the code goes alongside the link.
-    const trackingText = order.shippingMethod === "india_post" && order.trackingNumber
-      ? `${order.trackingUrl} (Tracking ID: ${order.trackingNumber})`
-      : order.trackingUrl;
+    // A shipment can be marked shipped before a tracking URL is available; still notify the customer.
+    const trackingText = order.trackingUrl
+      ? order.shippingMethod === "india_post" && order.trackingNumber
+        ? `${order.trackingUrl} (Tracking ID: ${order.trackingNumber})`
+        : order.trackingUrl
+      : order.trackingNumber ?? "Tracking details will be shared shortly";
     await sendWhatsAppTemplate(order.phone, "gc_order_shipped_v1", [order.customerName, order.orderNumber, trackingText], order.id);
   } catch (err) {
     logger.error({ err, orderId: order.id }, "WhatsApp order-shipped message failed");
@@ -265,5 +268,26 @@ export async function sendPackingAlert(order: Order, items: OrderItem[]): Promis
         logger.error({ err: fallbackErr, orderId: order.id, recipient: recipient.phone }, "WhatsApp packing alert failed");
       }
     }
+  }
+}
+
+
+/**
+ * Customer-facing status update for transitions after the original order confirmation.
+ * Each template must be approved in the connected Meta WhatsApp Business account.
+ */
+export async function sendOrderStatusWhatsApp(order: Order, status: string): Promise<void> {
+  if (!isWhatsAppConfigured()) return;
+  const templates: Record<string, { name: string; params: string[] }> = {
+    confirmed: { name: "gc_order_confirmed_v1", params: [order.customerName, order.orderNumber, `₹${order.total}`] },
+    delivered: { name: "gc_order_delivered_v1", params: [order.customerName, order.orderNumber] },
+    cancelled: { name: "gc_order_cancelled_v1", params: [order.customerName, order.orderNumber] },
+  };
+  const template = templates[status];
+  if (!template) return;
+  try {
+    await sendWhatsAppTemplate(order.phone, template.name, template.params, order.id);
+  } catch (err) {
+    logger.error({ err, orderId: order.id, status }, "WhatsApp order-status message failed");
   }
 }
