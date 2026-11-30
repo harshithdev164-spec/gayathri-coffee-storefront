@@ -1155,38 +1155,67 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
 }
 
 function exportOrdersToExcel(orders: OrderWithItems[]) {
+  // Keep the main sheet accountant-friendly: one row per order, stable column order,
+  // with item-level detail on a separate sheet so filtering and totals remain reliable.
   const rows = orders.map((order) => ({
-    'Order #': order.orderNumber,
-    'Bill no.': order.invoiceNumber ?? '',
-    Date: new Date(order.createdAt).toLocaleDateString('en-IN'),
-    Customer: order.customerName,
-    Phone: order.phone,
-    Email: order.email ?? '',
-    Address: order.address,
-    City: order.city,
-    State: order.state ?? '',
-    Pincode: order.pincode,
-    'Billing address': order.billingAddress ?? '',
-    'Billing city': order.billingCity ?? '',
-    'Billing state': order.billingState ?? '',
-    'Billing pincode': order.billingPincode ?? '',
-    Items: order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
-    Subtotal: order.subtotal,
-    Shipping: order.shippingFee,
-    Packaging: order.packagingFee ?? 0,
-    Total: order.total,
-    'Shipping method': carrierLabel(order.shippingMethod),
-    Source: order.source === 'offline' ? 'Offline' : 'Online',
-    'Payment method': order.paymentMethod,
-    'Payment status': order.paymentStatus,
-    Status: order.status,
-    'Tracking number': order.trackingNumber ?? '',
-    Courier: order.courierName ?? '',
+    'Order No.': order.orderNumber,
+    'Bill No.': order.invoiceNumber ?? '',
+    'Order Date': new Date(order.createdAt).toLocaleDateString('en-IN'),
+    'Customer Name': order.customerName,
+    'Mobile': order.phone,
+    'Email': order.email ?? '',
+    'City': order.city,
+    'State': order.state ?? '',
+    'Pincode': order.pincode,
+    'Delivery Address': order.address,
+    'Billing City': order.billingCity ?? '',
+    'Billing State': order.billingState ?? '',
+    'Billing Pincode': order.billingPincode ?? '',
+    'Subtotal (₹)': order.subtotal,
+    'Delivery Charge (₹)': order.shippingFee,
+    'Packaging Charge (₹)': order.packagingFee ?? 0,
+    'Grand Total (₹)': order.total,
+    'Payment Mode': order.paymentMethod,
+    'Payment Status': order.paymentStatus,
+    'Order Status': order.status,
+    'Order Source': order.source === 'offline' ? 'Offline' : 'Online',
+    'Delivery Method': carrierLabel(order.shippingMethod),
+    'Tracking No.': order.trackingNumber ?? '',
+    'Courier': order.courierName ?? '',
+    'Items Summary': order.items.map((item) => `${item.quantity} x ${item.name}`).join(' | '),
+    'Notes': order.notes ?? '',
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(rows);
+  const itemRows = orders.flatMap((order) => order.items.map((item) => ({
+    'Order No.': order.orderNumber,
+    'Bill No.': order.invoiceNumber ?? '',
+    'Order Date': new Date(order.createdAt).toLocaleDateString('en-IN'),
+    'Customer Name': order.customerName,
+    'Mobile': order.phone,
+    'Product / Variant': item.name,
+    'Quantity': item.quantity,
+    'Unit Price (₹)': item.price,
+    'Line Total (₹)': item.price * item.quantity,
+  })));
+
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Orders');
+  const ordersSheet = XLSX.utils.json_to_sheet(rows);
+  const itemSheet = XLSX.utils.json_to_sheet(itemRows);
+  ordersSheet['!cols'] = [
+    { wch: 13 }, { wch: 13 }, { wch: 14 }, { wch: 24 }, { wch: 16 }, { wch: 28 },
+    { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 38 }, { wch: 18 }, { wch: 18 },
+    { wch: 14 }, { wch: 15 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 18 },
+    { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 16 },
+    { wch: 45 }, { wch: 35 },
+  ];
+  itemSheet['!cols'] = [
+    { wch: 13 }, { wch: 13 }, { wch: 14 }, { wch: 24 }, { wch: 16 },
+    { wch: 38 }, { wch: 12 }, { wch: 16 }, { wch: 18 },
+  ];
+  if (rows.length) ordersSheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: Object.keys(rows[0]!).length - 1 } }) };
+  if (itemRows.length) itemSheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: itemRows.length, c: Object.keys(itemRows[0]!).length - 1 } }) };
+  XLSX.utils.book_append_sheet(workbook, ordersSheet, 'Orders');
+  XLSX.utils.book_append_sheet(workbook, itemSheet, 'Order Items');
   const date = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(workbook, `gayathri-coffee-orders-${date}.xlsx`);
 }
@@ -1421,6 +1450,79 @@ function ChatThreadView({ phone, onBack }: { phone: string; onBack: () => void }
   );
 }
 
+type BotKnowledgeEntry = { question: string; keywords: string; answer: string };
+
+function BotKnowledgePanel() {
+  const queryClient = useQueryClient();
+  const [entries, setEntries] = useState<BotKnowledgeEntry[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const { data, isLoading } = useQuery({
+    queryKey: ["wa-bot-knowledge"],
+    queryFn: () => chatFetch<BotKnowledgeEntry[]>("/knowledge"),
+  });
+  useEffect(() => {
+    if (data) setEntries(data);
+  }, [data]);
+  const save = useMutation({
+    mutationFn: () => chatFetch<BotKnowledgeEntry[]>("/knowledge", {
+      method: "PUT",
+      body: JSON.stringify(entries),
+    }),
+    onSuccess: (saved) => {
+      setEntries(saved);
+      setMessage("Bot answers saved.");
+      queryClient.invalidateQueries({ queryKey: ["wa-bot-knowledge"] });
+    },
+    onError: (error) => setMessage(error instanceof Error ? error.message : "Could not save bot answers."),
+  });
+  const patch = (index: number, change: Partial<BotKnowledgeEntry>) =>
+    setEntries((current) => current.map((entry, i) => i === index ? { ...entry, ...change } : entry));
+
+  return (
+    <section className="mt-5 rounded-2xl border border-[#decdb9] bg-white p-5 sm:p-6" data-testid="panel-bot-training">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="serif text-xl text-[#67232d]">Bot knowledge & answers</h3>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#9a7564]">
+            Add approved business FAQs. The bot matches the keywords you enter and sends the saved answer.
+            This is editable FAQ training, not AI model fine-tuning. Complaints and order lookups still follow their existing flows.
+          </p>
+        </div>
+        <button type="button" onClick={() => setEntries((current) => [...current, { question: "", keywords: "", answer: "" }])}
+          className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#67232d]">
+          <Plus size={13} className="mr-1 inline" /> Add answer
+        </button>
+      </div>
+      {isLoading ? <p className="mt-4 text-xs text-[#9a7564]">Loading saved answers…</p> : null}
+      <div className="mt-4 space-y-3">
+        {entries.map((entry, index) => (
+          <div key={index} className="grid gap-2 rounded-xl border border-[#efe6d8] p-3">
+            <div className="flex items-center justify-between">
+              <span className="mono text-[10px] uppercase tracking-[.12em] text-[#9a7564]">FAQ {index + 1}</span>
+              <button type="button" onClick={() => setEntries((current) => current.filter((_, i) => i !== index))}
+                className="text-xs font-semibold text-[#b83a36]">Remove</button>
+            </div>
+            <input value={entry.question} onChange={(e) => patch(index, { question: e.target.value })}
+              placeholder="Question, e.g. Do you offer wholesale?" className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+            <input value={entry.keywords} onChange={(e) => patch(index, { keywords: e.target.value })}
+              placeholder="Matching keywords, comma-separated: wholesale, bulk order" className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+            <textarea value={entry.answer} onChange={(e) => patch(index, { answer: e.target.value })}
+              placeholder="Exact answer the bot should send" rows={3} className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+          </div>
+        ))}
+        {!isLoading && entries.length === 0 ? <p className="py-3 text-xs text-[#9a7564]">No custom answers yet. Add FAQs that the bot should know.</p> : null}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => { setMessage(null); save.mutate(); }} disabled={save.isPending || isLoading}
+          className="rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-50">
+          {save.isPending ? "Saving…" : "Save bot knowledge"}
+        </button>
+        {message ? <span className="text-xs text-[#775e53]" role="status">{message}</span> : null}
+      </div>
+    </section>
+  );
+}
+
 function WhatsAppTab() {
   const now = useNow();
   const [selected, setSelected] = useState<string | null>(null);
@@ -1439,6 +1541,7 @@ function WhatsAppTab() {
         {waiting > 0 ? <span className="rounded-full bg-[#b83a36] px-3 py-1 text-xs font-semibold text-[#fdf8f1]" data-testid="badge-needs-reply">{waiting} waiting for a reply</span> : null}
       </div>
       <p className="mt-1 text-xs text-[#9a7564]">Customers who message your WhatsApp number appear here. Our auto-reply bot answers first; once you reply, it steps back for 30 minutes.</p>
+      <BotKnowledgePanel />
 
       <div className="mt-5 grid h-[calc(100dvh-290px)] min-h-[460px] overflow-hidden rounded-2xl border border-[#decdb9] bg-white md:grid-cols-[320px_1fr]">
         <div className={`min-h-0 overflow-y-auto border-r border-[#decdb9] ${selected ? 'hidden md:block' : ''}`} data-testid="chat-list">
@@ -1475,6 +1578,20 @@ function WhatsAppTab() {
 
 const OFFLINE_CHANNELS = ['Walk-in · Mysuru shop', 'Walk-in · Bengaluru branch', 'Phone call', 'WhatsApp', 'Other'];
 const OFFLINE_PAYMENT_METHODS = ['Cash', 'UPI', 'Card', 'Bank transfer', 'Pay later'];
+const INDIA_STATES_AND_UTS = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat',
+  'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh',
+  'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab',
+  'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh',
+  'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh',
+  'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir', 'Ladakh',
+  'Lakshadweep', 'Puducherry',
+];
+const COMMON_INDIAN_CITIES = [
+  'Bengaluru', 'Mysuru', 'Mangaluru', 'Hubballi', 'Belagavi', 'Shivamogga', 'Davanagere',
+  'Chennai', 'Hyderabad', 'Mumbai', 'Pune', 'Delhi', 'Kochi', 'Kozhikode', 'Coimbatore',
+  'Vijayawada', 'Visakhapatnam', 'Ahmedabad', 'Jaipur', 'Kolkata', 'Bhopal', 'Lucknow',
+];
 
 type DeliveryChoice = 'pickup' | 'india_post' | 'shiprocket';
 
@@ -1491,6 +1608,21 @@ function variantSizeLabel(category: string, grams: number): string {
 }
 
 type ManualItemDraft = { key: number; choice: string; name: string; price: string; quantity: string; variantId: string | null; grind: string };
+type SavedManualDraft = {
+  customerName?: string; phone?: string; email?: string; channel?: string; delivery?: DeliveryChoice;
+  address?: string; city?: string; state?: string; pincode?: string; billDifferent?: boolean;
+  billingAddress?: string; billingCity?: string; billingState?: string; billingPincode?: string;
+  items?: ManualItemDraft[]; shippingFee?: string; packagingFee?: string; paymentMethod?: string;
+  paymentStatus?: 'paid' | 'pending'; status?: string; orderDate?: string; notes?: string;
+};
+const MANUAL_ORDER_DRAFT_KEY = 'gayathri-coffee:offline-order-draft:v1';
+function readSavedManualDraft(): SavedManualDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(MANUAL_ORDER_DRAFT_KEY);
+    return raw ? JSON.parse(raw) as SavedManualDraft : null;
+  } catch { return null; }
+}
 
 const MANUAL_GRIND_OPTIONS = ['Coarse (Filter)', 'Medium', 'Fine (Nice)', 'Roasted Beans'];
 
@@ -1509,39 +1641,41 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const { data: products } = useAdminListProducts();
   const parsedNotes = parseOfflineNotes(editing?.notes);
   const originalDate = editing ? new Date(editing.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : null;
+  const savedDraft = editing ? null : readSavedManualDraft();
 
-  const [customerName, setCustomerName] = useState(editing?.customerName ?? '');
-  const [phone, setPhone] = useState(editing?.phone ?? '');
-  const [email, setEmail] = useState(editing?.email ?? '');
-  const [channel, setChannel] = useState(parsedNotes.channel);
-  const [delivery, setDelivery] = useState<DeliveryChoice>((editing?.shippingMethod as DeliveryChoice | undefined) ?? 'pickup');
-  const [address, setAddress] = useState(editing?.address ?? '');
-  const [city, setCity] = useState(editing?.city ?? '');
-  const [state, setState] = useState(editing ? (editing.state ?? '') : 'Karnataka');
-  const [pincode, setPincode] = useState(editing?.pincode ?? '');
+  const [customerName, setCustomerName] = useState(editing?.customerName ?? savedDraft?.customerName ?? '');
+  const [phone, setPhone] = useState(editing?.phone ?? savedDraft?.phone ?? '');
+  const [email, setEmail] = useState(editing?.email ?? savedDraft?.email ?? '');
+  const [channel, setChannel] = useState(parsedNotes.channel || savedDraft?.channel || OFFLINE_CHANNELS[0]!);
+  const [delivery, setDelivery] = useState<DeliveryChoice>((editing?.shippingMethod as DeliveryChoice | undefined) ?? savedDraft?.delivery ?? 'pickup');
+  const [address, setAddress] = useState(editing?.address ?? savedDraft?.address ?? '');
+  const [city, setCity] = useState(editing?.city ?? savedDraft?.city ?? '');
+  const [state, setState] = useState(editing ? (editing.state ?? '') : (savedDraft?.state ?? 'Karnataka'));
+  const [pincode, setPincode] = useState(editing?.pincode ?? savedDraft?.pincode ?? '');
   // "Bill to" - only used when the invoice should go to a different address than the delivery one.
-  const [billDifferent, setBillDifferent] = useState(Boolean(editing?.billingAddress));
-  const [billingAddress, setBillingAddress] = useState(editing?.billingAddress ?? '');
-  const [billingCity, setBillingCity] = useState(editing?.billingCity ?? '');
-  const [billingState, setBillingState] = useState(editing?.billingState ?? 'Karnataka');
-  const [billingPincode, setBillingPincode] = useState(editing?.billingPincode ?? '');
+  const [billDifferent, setBillDifferent] = useState(Boolean(editing?.billingAddress) || Boolean(savedDraft?.billDifferent));
+  const [billingAddress, setBillingAddress] = useState(editing?.billingAddress ?? savedDraft?.billingAddress ?? '');
+  const [billingCity, setBillingCity] = useState(editing?.billingCity ?? savedDraft?.billingCity ?? '');
+  const [billingState, setBillingState] = useState(editing?.billingState ?? savedDraft?.billingState ?? 'Karnataka');
+  const [billingPincode, setBillingPincode] = useState(editing?.billingPincode ?? savedDraft?.billingPincode ?? '');
   // Website orders keep their verified payment; only offline orders can change payment, status and date.
   const isOnline = Boolean(editing && editing.source !== 'offline');
   const [items, setItems] = useState<ManualItemDraft[]>(
     editing
       ? editing.items.map((item, index) => ({ key: index + 1, choice: 'custom', name: item.name, price: String(item.price), quantity: String(item.quantity), variantId: item.productVariantId ?? null, grind: '' }))
-      : [emptyItem(1)],
+      : (savedDraft?.items?.length ? savedDraft.items : [emptyItem(1)]),
   );
-  const [shippingFee, setShippingFee] = useState(String(editing?.shippingFee ?? 0));
-  const [packagingFee, setPackagingFee] = useState(String(editing?.packagingFee ?? 0));
-  const [paymentMethod, setPaymentMethod] = useState(editing?.paymentMethod ?? 'Cash');
-  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending'>(editing ? (editing.paymentStatus === 'paid' ? 'paid' : 'pending') : 'paid');
-  const [status, setStatus] = useState(editing?.status ?? 'delivered');
-  const [orderDate, setOrderDate] = useState(() => originalDate ?? new Date().toISOString().slice(0, 10));
-  const [notes, setNotes] = useState(parsedNotes.notes);
+  const [shippingFee, setShippingFee] = useState(String(editing?.shippingFee ?? savedDraft?.shippingFee ?? '0'));
+  const [packagingFee, setPackagingFee] = useState(String(editing?.packagingFee ?? savedDraft?.packagingFee ?? '0'));
+  const [paymentMethod, setPaymentMethod] = useState(editing?.paymentMethod ?? savedDraft?.paymentMethod ?? 'Cash');
+  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending'>(editing ? (editing.paymentStatus === 'paid' ? 'paid' : 'pending') : (savedDraft?.paymentStatus ?? 'paid'));
+  const [status, setStatus] = useState(editing?.status ?? savedDraft?.status ?? 'delivered');
+  const [orderDate, setOrderDate] = useState(() => originalDate ?? savedDraft?.orderDate ?? new Date().toISOString().slice(0, 10));
+  const [notes, setNotes] = useState(parsedNotes.notes || savedDraft?.notes || '');
   const [notifyCustomer, setNotifyCustomer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
   const deliveryChoices = editing?.shippingMethod === 'shiprocket'
     ? [...DELIVERY_CHOICES, { id: 'shiprocket' as const, label: 'Courier — Shiprocket', hint: 'Existing Shiprocket order' }]
     : DELIVERY_CHOICES;
@@ -1576,6 +1710,21 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const changeDelivery = (next: DeliveryChoice) => {
     setDelivery(next);
     setStatus(next === 'pickup' ? 'delivered' : 'confirmed');
+  };
+
+  const saveDraft = () => {
+    const draft: SavedManualDraft = {
+      customerName, phone, email, channel, delivery, address, city, state, pincode, billDifferent,
+      billingAddress, billingCity, billingState, billingPincode, items, shippingFee, packagingFee,
+      paymentMethod, paymentStatus, status, orderDate, notes,
+    };
+    try {
+      window.localStorage.setItem(MANUAL_ORDER_DRAFT_KEY, JSON.stringify(draft));
+      setDraftSaved(true);
+      window.setTimeout(() => setDraftSaved(false), 2500);
+    } catch {
+      setError("This browser couldn't save the draft. Check available storage and try again.");
+    }
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -1622,6 +1771,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? 'Could not save the order.');
+      if (!editing) window.localStorage.removeItem(MANUAL_ORDER_DRAFT_KEY);
       queryClient.invalidateQueries({ queryKey: getAdminListOrdersQueryKey() });
       onCreated(data as OrderWithItems);
     } catch (err) {
@@ -1671,8 +1821,8 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
             {delivery !== 'pickup' ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">Delivery address *</span><textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} className={field} data-testid="input-manual-address" /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">City</span><input value={city} onChange={(e) => setCity(e.target.value)} className={field} /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">State</span><input value={state} onChange={(e) => setState(e.target.value)} className={field} /></label>
+                <label className="block"><span className="text-xs text-[#775e53]">City</span><input list="manual-indian-cities" value={city} onChange={(e) => setCity(e.target.value)} className={field} placeholder="Choose or type city" /></label>
+                <label className="block"><span className="text-xs text-[#775e53]">State / UT</span><select value={state} onChange={(e) => setState(e.target.value)} className={field}><option value="">Select state / UT</option>{INDIA_STATES_AND_UTS.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
                 <label className="block"><span className="text-xs text-[#775e53]">Pincode *</span><input value={pincode} onChange={(e) => setPincode(e.target.value)} inputMode="numeric" maxLength={6} className={field} /></label>
               </div>
             ) : null}
@@ -1683,11 +1833,12 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
             {billDifferent ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid="section-manual-billing">
                 <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">Billing address *</span><textarea value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} rows={2} className={field} data-testid="input-manual-billing-address" /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">City</span><input value={billingCity} onChange={(e) => setBillingCity(e.target.value)} className={field} /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">State</span><input value={billingState} onChange={(e) => setBillingState(e.target.value)} className={field} /></label>
+                <label className="block"><span className="text-xs text-[#775e53]">City</span><input list="manual-indian-cities" value={billingCity} onChange={(e) => setBillingCity(e.target.value)} className={field} placeholder="Choose or type city" /></label>
+                <label className="block"><span className="text-xs text-[#775e53]">State / UT</span><select value={billingState} onChange={(e) => setBillingState(e.target.value)} className={field}><option value="">Select state / UT</option>{INDIA_STATES_AND_UTS.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
                 <label className="block"><span className="text-xs text-[#775e53]">Pincode *</span><input value={billingPincode} onChange={(e) => setBillingPincode(e.target.value)} inputMode="numeric" maxLength={6} className={field} /></label>
               </div>
             ) : null}
+            <datalist id="manual-indian-cities">{COMMON_INDIAN_CITIES.map((name) => <option key={name} value={name} />)}</datalist>
           </section>
 
           <section className="rounded-xl border border-[#decdb9] bg-white p-4">
@@ -1746,11 +1897,14 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
 
         <div className="border-t border-[#decdb9] bg-[#f1e5d8] px-6 py-4">
           {error ? <p className="mb-2 text-xs text-[#b83a36]" data-testid="text-manual-error">{error}</p> : null}
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-[#775e53]">{editing ? 'Keeps the same order and bill number; the invoice reflects your changes.' : 'Gets the next order and bill number, and an invoice like any other order.'}</p>
-            <button type="submit" disabled={saving} className="flex shrink-0 items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-manual-save">
-              {saving ? 'Saving…' : editing ? 'Save changes' : 'Save order'} <Check size={14} />
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-[340px] text-xs text-[#775e53]">{editing ? 'Keeps the same order and bill number; the invoice reflects your changes.' : 'Gets the next order and bill number, and an invoice like any other order.'}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {!editing ? <button type="button" onClick={saveDraft} className="rounded-full border border-[#decdb9] px-4 py-3 text-xs font-semibold text-[#67232d]" data-testid="button-manual-save-draft">{draftSaved ? 'Draft saved' : 'Save draft'}</button> : null}
+              <button type="submit" disabled={saving} className="flex shrink-0 items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-manual-save">
+                {saving ? 'Saving…' : editing ? 'Save changes' : 'Save order'} <Check size={14} />
+              </button>
+            </div>
           </div>
         </div>
       </form>
