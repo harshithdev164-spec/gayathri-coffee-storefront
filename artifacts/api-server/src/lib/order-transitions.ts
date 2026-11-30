@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db, ordersTable, type Order } from "@workspace/db";
 import { sendShippingUpdateEmail } from "./email";
 import { sendNotifications } from "./notify";
-import { sendOrderShippedWhatsApp, sendAdminOrderShippedAlert, sendAdminOrderCancelledAlert } from "./whatsapp";
+import { sendOrderShippedWhatsApp, sendOrderStatusWhatsApp, sendAdminOrderShippedAlert, sendAdminOrderCancelledAlert } from "./whatsapp";
 
 type OrderPatch = {
   status?: string;
@@ -15,12 +15,7 @@ type OrderPatch = {
 // Shared by the admin "update order" route and the Shiprocket/Razorpay webhook
 // handlers so a status transition always fires the same notifications no
 // matter which path triggered it.
-export async function updateOrderStatus(existing: Order, patch: OrderPatch): Promise<Order> {
-  const [order] = await db.update(ordersTable).set(patch).where(eq(ordersTable.id, existing.id)).returning();
-  if (!order) {
-    throw new Error(`Order ${existing.id} disappeared during update`);
-  }
-
+export async function notifyOrderStatusTransition(existing: Order, order: Order): Promise<void> {
   if (order.status === "shipped" && existing.status !== "shipped") {
     await sendNotifications(`order ${order.orderNumber} shipped`, [
       sendShippingUpdateEmail(order),
@@ -29,9 +24,29 @@ export async function updateOrderStatus(existing: Order, patch: OrderPatch): Pro
     ]);
   }
 
-  if (order.status === "cancelled" && existing.status !== "cancelled") {
-    await sendNotifications(`order ${order.orderNumber} cancelled`, [sendAdminOrderCancelledAlert(order)]);
+  if (order.status === "confirmed" && existing.status !== "confirmed") {
+    await sendNotifications(`order ${order.orderNumber} confirmed`, [sendOrderStatusWhatsApp(order, "confirmed")]);
   }
+
+  if (order.status === "delivered" && existing.status !== "delivered") {
+    await sendNotifications(`order ${order.orderNumber} delivered`, [sendOrderStatusWhatsApp(order, "delivered")]);
+  }
+
+  if (order.status === "cancelled" && existing.status !== "cancelled") {
+    await sendNotifications(`order ${order.orderNumber} cancelled`, [
+      sendOrderStatusWhatsApp(order, "cancelled"),
+      sendAdminOrderCancelledAlert(order),
+    ]);
+  }
+}
+
+export async function updateOrderStatus(existing: Order, patch: OrderPatch): Promise<Order> {
+  const [order] = await db.update(ordersTable).set(patch).where(eq(ordersTable.id, existing.id)).returning();
+  if (!order) {
+    throw new Error(`Order ${existing.id} disappeared during update`);
+  }
+
+  await notifyOrderStatusTransition(existing, order);
 
   return order;
 }
