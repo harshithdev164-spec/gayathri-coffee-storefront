@@ -1,12 +1,45 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { db, ordersTable, whatsappEventsTable } from "@workspace/db";
+import { db, ordersTable, whatsappEventsTable, settingsTable } from "@workspace/db";
 import { requireAdmin, requirePermission } from "../../middlewares/require-admin";
 import { isWhatsAppConfigured, sendFollowUpTemplate, sendWhatsAppText } from "../../lib/whatsapp";
 
 const router: IRouter = Router();
 router.use(requireAdmin);
+
+const BOT_KNOWLEDGE_KEY = "whatsapp_bot_knowledge";
+const BotKnowledgeSchema = z.array(z.object({
+  question: z.string().trim().min(2).max(160),
+  keywords: z.string().trim().min(2).max(300),
+  answer: z.string().trim().min(2).max(2000),
+})).max(100);
+
+router.get("/whatsapp/knowledge", requirePermission("whatsapp"), async (_req, res) => {
+  const [row] = await db.select().from(settingsTable).where(eq(settingsTable.key, BOT_KNOWLEDGE_KEY)).limit(1);
+  if (!row) {
+    res.json([]);
+    return;
+  }
+  try {
+    const parsed = BotKnowledgeSchema.safeParse(JSON.parse(row.value));
+    res.json(parsed.success ? parsed.data : []);
+  } catch {
+    res.json([]);
+  }
+});
+
+router.put("/whatsapp/knowledge", requirePermission("whatsapp"), async (req, res) => {
+  const parsed = BotKnowledgeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Each answer needs a question, keywords and answer. Check the fields and try again." });
+    return;
+  }
+  await db.insert(settingsTable)
+    .values({ key: BOT_KNOWLEDGE_KEY, value: JSON.stringify(parsed.data) })
+    .onConflictDoUpdate({ target: settingsTable.key, set: { value: JSON.stringify(parsed.data) } });
+  res.json(parsed.data);
+});
 
 // WhatsApp only allows free-form messages for 24 hours after the customer's last message to us.
 const WINDOW_MS = 24 * 60 * 60 * 1000;
