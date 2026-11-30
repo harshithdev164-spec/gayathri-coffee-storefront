@@ -6,6 +6,7 @@ import {
   productVariantsTable,
   productsTable,
   whatsappEventsTable,
+  settingsTable,
   type Order,
 } from "@workspace/db";
 import { logger } from "./logger";
@@ -361,6 +362,31 @@ function catalogText(products: CatalogProduct[]): string {
   return lines.join("\n");
 }
 
+// Admin-maintained FAQ answers are stored in the settings table. This is a deterministic
+// keyword matcher, not model fine-tuning: it only replies when a configured keyword/phrase matches.
+type CustomBotKnowledge = { question: string; keywords: string; answer: string };
+
+async function findCustomKnowledgeAnswer(text: string): Promise<string | null> {
+  const [row] = await db.select({ value: settingsTable.value })
+    .from(settingsTable)
+    .where(eq(settingsTable.key, "whatsapp_bot_knowledge"))
+    .limit(1);
+  if (!row) return null;
+  try {
+    const entries = JSON.parse(row.value) as CustomBotKnowledge[];
+    if (!Array.isArray(entries)) return null;
+    const normalizedText = normalize(text);
+    for (const entry of entries) {
+      if (!entry || typeof entry.keywords !== "string" || typeof entry.answer !== "string") continue;
+      const phrases = entry.keywords.split(",").map((phrase) => normalize(phrase.trim())).filter((phrase) => phrase.length >= 3);
+      if (phrases.some((phrase) => normalizedText.includes(phrase))) return entry.answer.trim().slice(0, 3500) || null;
+    }
+  } catch (err) {
+    logger.warn({ err }, "WhatsApp bot knowledge setting is invalid JSON");
+  }
+  return null;
+}
+
 // ───────────────────────── intent routing ─────────────────────────
 
 const has = (text: string, words: string[]) => words.some((word) => text.includes(word));
@@ -416,6 +442,13 @@ export async function buildBotReply(from: string, rawText: string): Promise<BotR
       return names.some((n) => squashed.includes(n));
     });
     if (matches.length === 1) return { text: productDetailText(matches[0]!) };
+  }
+
+  // Configured FAQ answers are only considered for non-complaint messages, after order and
+  // product lookups so customer-specific data and catalogue details keep their priority.
+  if (!wantsHuman) {
+    const trainedAnswer = await findCustomKnowledgeAnswer(text);
+    if (trainedAnswer) return { text: trainedAnswer };
   }
 
   // "Same mobile number was used" / "please check" — they mean the order tied to the number they're writing from.
