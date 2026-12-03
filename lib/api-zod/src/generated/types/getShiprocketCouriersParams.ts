@@ -6,11 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type GetShiprocketRateParams = {
+export type GetShiprocketCouriersParams = {
 pincode: string;
 weightGrams: number;
-/**
- * Whether the order would be paid Cash on Delivery
- */
-cod?: boolean;
 };

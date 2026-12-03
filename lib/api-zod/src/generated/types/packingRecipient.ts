@@ -10,5 +10,9 @@ export interface PackingRecipient {
   id: string;
   name: string;
   phone: string;
+  /** Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled) */
+  alerts: string[];
+  /** True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins. */
+  fromServerSettings: boolean;
   createdAt: string;
 }

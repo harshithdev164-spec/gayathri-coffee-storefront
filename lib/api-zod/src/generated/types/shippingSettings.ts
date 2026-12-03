@@ -10,4 +10,8 @@ import type { RateTier } from './rateTier';
 export interface ShippingSettings {
   indiaPostRateTable: RateTier[];
   freeDeliveryThreshold: number;
+  /** Price of chicory per kg, used by the custom roast builder */
+  chicoryPricePerKg: number;
+  /** Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch) */
+  shiprocketEnabled: boolean;
 }

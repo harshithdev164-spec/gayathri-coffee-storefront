@@ -47,6 +47,8 @@ export const ordersTable = pgTable("orders", {
   shiprocketOrderId: text("shiprocket_order_id"),
   shiprocketShipmentId: text("shiprocket_shipment_id"),
   courierName: text("courier_name"),
+  // The Shiprocket courier the customer chose at checkout; the shipment is booked with it.
+  courierId: text("courier_id"),
   pickupScheduledFor: text("pickup_scheduled_for"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

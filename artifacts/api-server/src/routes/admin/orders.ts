@@ -1,18 +1,18 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import { desc, eq, inArray, sql } from "drizzle-orm";
-import { db, ordersTable, orderItemsTable } from "@workspace/db";
+import { desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { db, ordersTable, orderItemsTable, pendingCheckoutsTable } from "@workspace/db";
 import { AdminListOrdersResponse, AdminUpdateOrderBody, AdminUpdateOrderResponse, AdminShipOrderResponse } from "@workspace/api-zod";
 import { requireAdmin, requirePermission } from "../../middlewares/require-admin";
 import { shapeOrder, nextOrderIdentifiers } from "../../lib/order-shape";
 import { sendNotifications } from "../../lib/notify";
 import { sendOrderConfirmationEmail } from "../../lib/email";
 import { sendOrderConfirmedWhatsApp } from "../../lib/whatsapp";
-import { getShiprocketLabelUrl, getShiprocketWalletBalance, isShiprocketConfigured } from "../../lib/shiprocket";
-import { shipOrderViaShiprocket } from "../../lib/shiprocket-ship";
 import { generateInvoicePdf } from "../../lib/invoice";
 import { updateOrderStatus } from "../../lib/order-transitions";
 import { indiaPostTrackingUrl } from "../../lib/india-post";
+import { getShiprocketLabelUrl, getShiprocketWalletBalance, isShiprocketConfigured } from "../../lib/shiprocket";
+import { shipOrderViaShiprocket } from "../../lib/shiprocket-ship";
 import { reconcileRazorpayPayments } from "../../lib/payment-reconcile";
 import { isRazorpayConfigured } from "../../lib/razorpay";
 import { PDFDocument } from "pdf-lib";
@@ -281,6 +281,33 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
 
   await audit(res, "order.edited", order.orderNumber, `${order.source} order edited, total Rs ${existing.total} -> Rs ${order.total}`);
   res.json(shapeOrder(order, savedItems));
+});
+
+// Checkouts where the customer opened the payment window but never paid. Each one already holds an order number,
+// so without this list those numbers look like gaps (19920, 19922...). They are not orders and earn no revenue.
+router.get("/abandoned-checkouts", requirePermission("orders.view"), async (_req, res) => {
+  const [open, paidIds] = await Promise.all([
+    db.select().from(pendingCheckoutsTable).where(isNull(pendingCheckoutsTable.completedAt)).orderBy(desc(pendingCheckoutsTable.createdAt)),
+    db.select({ id: ordersTable.razorpayOrderId }).from(ordersTable),
+  ]);
+  const hasOrder = new Set(paidIds.map((row) => row.id).filter(Boolean));
+  const rows = open
+    .filter((row) => !hasOrder.has(row.razorpayOrderId))
+    .map((row) => {
+      const p = (row.payload ?? {}) as { customerName?: string; phone?: string; email?: string | null; city?: string; total?: number; items?: { name: string; quantity: number; price: number }[] };
+      return {
+        id: row.id,
+        orderNumber: row.orderNumber,
+        customerName: p.customerName ?? "",
+        phone: p.phone ?? "",
+        email: p.email ?? null,
+        city: p.city ?? "",
+        total: p.total ?? 0,
+        items: (p.items ?? []).map((item) => ({ name: item.name, quantity: item.quantity, price: item.price })),
+        createdAt: row.createdAt.toISOString(),
+      };
+    });
+  res.json(rows);
 });
 
 // Shiprocket wallet balance for the dashboard. Looked up live and remembered for a minute so a busy

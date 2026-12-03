@@ -35,3 +35,17 @@ export function carrierName(shippingMethod: string): string {
   if (shippingMethod === "india_post") return "India Post";
   return "Store pickup";
 }
+
+// "500 g" -> 500, "1 kg" -> 1000, "200 ml" -> 200 (a litre of liquid weighs about a kilo). Unknown sizes count as 0.
+export function packGrams(size: string | null): number {
+  const match = size?.match(/^(\d+(?:\.\d+)?)\s*(g|gm|gms|gram|grams|kg|kgs|ml|l|ltr)$/i);
+  if (!match) return 0;
+  const value = Number(match[1]);
+  const unit = match[2]!.toLowerCase();
+  return unit.startsWith("k") || unit === "l" || unit === "ltr" ? value * 1000 : value;
+}
+
+// Total weight of an order, rebuilt from the pack size in each item's name ("Pure Coffee · 500 g · ...").
+export function itemsWeightGrams(items: { name: string; quantity: number }[]): number {
+  return items.reduce((sum, item) => sum + packGrams(parseItem(item.name, item.quantity).size) * item.quantity, 0);
+}

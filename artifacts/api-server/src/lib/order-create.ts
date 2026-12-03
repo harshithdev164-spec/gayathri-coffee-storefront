@@ -3,11 +3,9 @@ import { db, ordersTable, orderItemsTable, pendingCheckoutsTable, type Order, ty
 import { CreateOrderBody } from "@workspace/api-zod";
 import { nextInvoiceNumber, nextOrderNumber } from "./order-shape";
 import { sendNotifications } from "./notify";
-import { isShiprocketConfigured } from "./shiprocket";
-import { shipOrderViaShiprocket } from "./shiprocket-ship";
 import { logger } from "./logger";
 import { sendOrderConfirmationEmail } from "./email";
-import { sendOrderConfirmedWhatsApp, sendAdminNewOrderAlert, sendPackingAlert } from "./whatsapp";
+import { sendOrderConfirmedWhatsApp, sendAdminNewOrderAlert, sendPackingListAlert } from "./whatsapp";
 
 // What the checkout sends, minus the Razorpay proof — that is added once the payment is verified.
 export const CheckoutPayload = CreateOrderBody.omit({ razorpayOrderId: true, razorpayPaymentId: true, razorpaySignature: true });
@@ -93,26 +91,10 @@ export async function createOrder({ payload, razorpay, orderNumber }: CreateOrde
     sendOrderConfirmationEmail(order, savedItems),
     sendOrderConfirmedWhatsApp(order),
     sendAdminNewOrderAlert(order, savedItems),
-    sendPackingAlert(order, savedItems),
+    sendPackingListAlert(order, savedItems),
   ]);
 
-  // Optional: book the courier straight away for paid (or COD) Shiprocket orders.
-  // Off unless SHIPROCKET_AUTO_SHIP=true because assigning an AWB debits your Shiprocket wallet.
-  let finalOrder = order;
-  if (
-    process.env.SHIPROCKET_AUTO_SHIP === "true" &&
-    order.shippingMethod === "shiprocket" &&
-    isShiprocketConfigured() &&
-    (paid || order.paymentMethod === "Cash on Delivery")
-  ) {
-    try {
-      finalOrder = await shipOrderViaShiprocket(order, savedItems, { schedulePickup: process.env.SHIPROCKET_AUTO_PICKUP !== "false" });
-    } catch (err) {
-      logger.error({ err, orderId: order.id }, "Auto-shipment failed — create it manually from the admin panel");
-    }
-  }
-
-  return { order: finalOrder, items: savedItems, created: true };
+  return { order, items: savedItems, created: true };
 }
 
 // Rebuilds the order for a Razorpay payment whose browser never reported back. Returns null when we

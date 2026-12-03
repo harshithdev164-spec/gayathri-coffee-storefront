@@ -1,8 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
-import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users } from 'lucide-react';
+import { TypeAhead } from './components/type-ahead';
+import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
+import { usePlaceSearch } from './place-search';
+import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users, Menu } from 'lucide-react';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -38,6 +41,7 @@ import {
   useAdminGetStats,
   useAdminListPackingRecipients,
   useAdminCreatePackingRecipient,
+  useAdminUpdatePackingRecipient,
   useAdminDeletePackingRecipient,
   getAdminMeQueryKey,
   getAdminListProductsQueryKey,
@@ -59,7 +63,7 @@ function formatPrice(value: number) {
 
 function AdminShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-[100dvh] bg-[#fdf8f1] text-[#67232d]">
+    <div className="admin-root min-h-[100dvh] bg-[#fdf8f1] text-[#67232d]">
       <div className="pattern-bg" style={{ '--pattern-opacity': '.04' } as CSSProperties}>
         {children}
       </div>
@@ -91,13 +95,16 @@ function AdminTabs({ tab, onChange }: { tab: AdminTab; onChange: (tab: AdminTab)
   const tabs = ALL_TABS.filter((t) => can(...t.needs));
   return (
     <div className="border-b border-[#decdb9] bg-[#fdf8f1]">
-      <div className="mx-auto flex max-w-[1100px] gap-1 px-5 sm:px-8">
+      <div className="mx-auto flex max-w-[1100px] gap-0.5 overflow-x-auto px-2 sm:gap-1 sm:px-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Admin sections">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={tab === id}
+            ref={(node) => { if (node && tab === id) node.scrollIntoView({ inline: 'center', block: 'nearest' }); }}
             onClick={() => onChange(id)}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-semibold uppercase tracking-[.12em] transition-colors ${tab === id ? 'border-[#b83a36] text-[#67232d]' : 'border-transparent text-[#9a7564] hover:text-[#67232d]'}`}
+            className={`flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-[11px] sm:px-4 sm:text-xs font-semibold uppercase tracking-[.12em] transition-colors ${tab === id ? 'border-[#b83a36] text-[#67232d]' : 'border-transparent text-[#9a7564] hover:text-[#67232d]'}`}
             data-testid={`tab-admin-${id}`}
           >
             <Icon size={14} /> {label}
@@ -162,19 +169,19 @@ function AdminHeader({ email, name, role }: { email: string; name?: string | nul
   });
 
   return (
-    <header className="border-b border-[#decdb9] bg-[#fdf8f1]/95 px-5 py-4 sm:px-8">
-      <div className="mx-auto flex max-w-[1100px] items-center justify-between">
+    <header className="border-b border-[#decdb9] bg-[#fdf8f1]/95 px-4 py-3 sm:px-8 sm:py-4">
+      <div className="mx-auto flex max-w-[1100px] flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div>
           <p className="mono text-[10px] uppercase tracking-[.22em] text-[#c9a15a]">Gayathri Coffee</p>
           <h1 className="serif text-2xl text-[#67232d]">Admin</h1>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-3">
+        <div className="order-2 flex w-full flex-wrap items-center gap-2 sm:order-none sm:ml-auto sm:w-auto sm:justify-end sm:gap-3">
           <WalletChip />
-          <span className="text-xs text-[#9a7564]">{name ? `${name} · ` : ''}{email} · <span className="font-semibold capitalize text-[#67232d]" data-testid="text-admin-role">{role}</span></span>
+          <span className="min-w-0 break-all text-[11px] text-[#9a7564] sm:text-xs">{name ? `${name} · ` : ''}{email} · <span className="font-semibold capitalize text-[#67232d]" data-testid="text-admin-role">{role}</span></span>
           <button
             type="button"
             onClick={() => logout.mutate()}
-            className="flex items-center gap-1.5 rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold uppercase tracking-[.12em] text-[#775e53] hover:border-[#c9a15a]"
+            className="order-1 flex items-center gap-1.5 rounded-full border border-[#decdb9] px-3 py-2 text-[11px] font-semibold uppercase tracking-[.1em] text-[#775e53] hover:border-[#c9a15a] sm:order-none sm:px-4 sm:text-xs sm:tracking-[.12em]"
             data-testid="button-admin-logout"
           >
             <LogOut size={14} /> Log out
@@ -647,7 +654,7 @@ function ProductEditor({
                     <input type="checkbox" checked={variant.isDefault} onChange={(e) => setVariant(index, { isDefault: e.target.checked })} />
                     Default
                   </label>
-                  <button type="button" onClick={() => removeVariant(index)} disabled={draft.variants.length === 1} className="grid size-8 place-items-center rounded-full text-[#b83a36] disabled:opacity-30" data-testid={`button-remove-variant-${index}`}>
+                  <button type="button" onClick={() => removeVariant(index)} disabled={draft.variants.length === 1} className="grid size-10 place-items-center sm:size-8 rounded-full text-[#b83a36] disabled:opacity-30" data-testid={`button-remove-variant-${index}`}>
                     <Trash2 size={15} />
                   </button>
                 </div>
@@ -665,7 +672,7 @@ function ProductEditor({
                     <button
                       type="button"
                       onClick={() => deleteImage.mutate({ id: product.id, imageId: image.id })}
-                      className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-white/90 text-[#b83a36] opacity-0 transition-opacity group-hover:opacity-100"
+                      className="absolute right-1 top-1 grid size-8 place-items-center rounded-full bg-white/90 text-[#b83a36] opacity-100 shadow-sm transition-opacity sm:size-6 sm:opacity-0 sm:shadow-none sm:group-hover:opacity-100"
                       data-testid={`button-remove-image-${image.id}`}
                     >
                       <X size={12} />
@@ -719,7 +726,7 @@ function ProductsTab() {
 
   return (
     <>
-      <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-8">
+      <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-8 sm:py-10">
         <div className="flex items-center justify-between">
           <h2 className="serif text-2xl text-[#67232d]">Products</h2>
           <button
@@ -738,7 +745,7 @@ function ProductsTab() {
             const defaultVariant = product.variants.find((v) => v.isDefault) ?? product.variants[0];
             const thumb = product.images.find((i) => i.isPrimary) ?? product.images[0];
             return (
-              <div key={product.id} className="flex items-center gap-4 rounded-[1.25rem] border border-[#decdb9] bg-white p-4" data-testid={`row-product-${product.slug}`}>
+              <div key={product.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 rounded-[1.25rem] border border-[#decdb9] bg-white p-3.5 sm:flex sm:gap-4 sm:p-4" data-testid={`row-product-${product.slug}`}>
                 <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-[#decdb9] bg-[#fdf8f1]">
                   {thumb ? <img src={thumb.url} alt="" className="h-full w-full object-cover" /> : <span className="text-[9px] text-[#9a7564]">No photo</span>}
                 </div>
@@ -747,17 +754,20 @@ function ProductsTab() {
                   <p className="text-xs text-[#9a7564]">{product.category} · {product.variants.length} weight{product.variants.length === 1 ? '' : 's'} {product.active ? '' : '· hidden'}</p>
                 </div>
                 <span className="mono text-sm text-[#67232d]">{defaultVariant ? formatPrice(defaultVariant.price) : '—'}</span>
-                <button type="button" onClick={() => setEditingId(product.id)} className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#67232d] hover:border-[#c9a15a]" data-testid={`button-edit-${product.slug}`}>
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { if (confirm(`Delete ${product.name}?`)) deleteProduct.mutate({ id: product.id }); }}
-                  className="grid size-9 place-items-center rounded-full text-[#b83a36] hover:bg-[#f1e5d8]"
-                  data-testid={`button-delete-${product.slug}`}
-                >
-                  <Trash2 size={15} />
-                </button>
+                <div className="col-span-3 flex items-center justify-end gap-2 sm:contents">
+                  <button type="button" onClick={() => setEditingId(product.id)} className="rounded-full border border-[#decdb9] px-5 py-2 text-xs font-semibold text-[#67232d] hover:border-[#c9a15a] sm:px-4" data-testid={`button-edit-${product.slug}`}>
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { if (confirm(`Delete ${product.name}?`)) deleteProduct.mutate({ id: product.id }); }}
+                    className="grid size-10 place-items-center rounded-full text-[#b83a36] hover:bg-[#f1e5d8] sm:size-9"
+                    aria-label={`Delete ${product.name}`}
+                    data-testid={`button-delete-${product.slug}`}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -784,23 +794,25 @@ function OrderSummaryRow({ order, onOpen }: { order: OrderWithItems; onOpen: () 
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-4 rounded-[1.25rem] border border-[#decdb9] bg-white p-4 text-left transition-colors hover:border-[#c9a15a]"
+      className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-[1.25rem] border border-[#decdb9] bg-white p-3.5 text-left transition-colors hover:border-[#c9a15a] sm:flex sm:gap-4 sm:p-4"
       data-testid={`row-order-${order.orderNumber}`}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 sm:flex-1">
         <p className="product-name text-base text-[#67232d]">{order.orderNumber}{order.invoiceNumber ? <span className="mono ml-2 text-[10px] font-normal uppercase tracking-[.12em] text-[#9a7564]">Bill {order.invoiceNumber}</span> : null}</p>
         <p className="truncate text-xs text-[#9a7564]">{order.customerName} · {new Date(order.createdAt).toLocaleDateString('en-IN')} · {order.items.length} item{order.items.length === 1 ? '' : 's'}</p>
       </div>
-      {order.source === 'offline' ? (
-        <span className="rounded-full bg-[#2f6b3f]/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[.1em] text-[#2f6b3f]" data-testid={`badge-offline-${order.orderNumber}`}>Offline</span>
-      ) : null}
-      <span className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[.1em] ${order.shippingMethod === 'shiprocket' ? 'bg-[#c9a15a]/20 text-[#8a5a2b]' : 'bg-[#67232d]/10 text-[#67232d]'}`}>
-        {carrierLabel(order.shippingMethod)}
-      </span>
-      <span className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[.1em] capitalize ${STATUS_STYLES[order.status] ?? 'bg-[#decdb9] text-[#67232d]'}`}>
-        {order.status}
-      </span>
-      <span className="mono w-20 shrink-0 text-right text-sm text-[#67232d]">{formatPrice(order.total)}</span>
+      <span className="mono shrink-0 text-right text-sm text-[#67232d] sm:order-last sm:w-20">{formatPrice(order.total)}</span>
+      <div className="col-span-2 flex flex-wrap items-center gap-1.5 sm:contents">
+        {order.source === 'offline' ? (
+          <span className="rounded-full bg-[#2f6b3f]/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.08em] text-[#2f6b3f] sm:px-3 sm:tracking-[.1em]" data-testid={`badge-offline-${order.orderNumber}`}>Offline</span>
+        ) : null}
+        <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.08em] sm:px-3 sm:tracking-[.1em] ${order.shippingMethod === 'shiprocket' ? 'bg-[#c9a15a]/20 text-[#8a5a2b]' : 'bg-[#67232d]/10 text-[#67232d]'}`}>
+          {carrierLabel(order.shippingMethod)}
+        </span>
+        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.08em] capitalize sm:px-3 sm:tracking-[.1em] ${STATUS_STYLES[order.status] ?? 'bg-[#decdb9] text-[#67232d]'}`}>
+          {order.status}
+        </span>
+      </div>
     </button>
   );
 }
@@ -813,9 +825,9 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
   const [trackingNumber, setTrackingNumber] = useState(order.trackingNumber ?? '');
   const [trackingUrl, setTrackingUrl] = useState(order.trackingUrl ?? '');
   const [shipError, setShipError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const [shipment, setShipment] = useState({ shipmentId: order.shiprocketShipmentId ?? null, courier: order.courierName ?? null, pickup: order.pickupScheduledFor ?? null });
   const [pickupBusy, setPickupBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [sendingTracking, setSendingTracking] = useState(false);
   const [copies, setCopies] = useState('1');
   const copiesParam = Math.min(Math.max(Math.round(Number(copies)) || 1, 1), 20);
@@ -1029,6 +1041,12 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
               </div>
             ) : null}
 
+            {order.shippingMethod === 'shiprocket' && order.courierName && !shipment.shipmentId ? (
+              <p className="mt-3 rounded-lg bg-[#f8f1e8] px-4 py-3 text-xs text-[#67232d]" data-testid="text-chosen-courier">
+                The customer chose <span className="font-semibold">{order.courierName}</span> and paid {order.shippingFee > 0 ? <span className="font-semibold">₹{order.shippingFee}</span> : 'the'} shipping. Press “Create shipment via Shiprocket” to book it with that courier.
+              </p>
+            ) : null}
+
             {order.trackingUrl ? (
               <a href={order.trackingUrl} target="_blank" rel="noreferrer" className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-[#b83a36]">
                 <ExternalLink size={12} /> Open current tracking link
@@ -1154,45 +1172,197 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
   );
 }
 
-function exportOrdersToExcel(orders: OrderWithItems[]) {
+// The finance team's sheet. Column order: order no., bill no., date and customer first, then the tracking ID, then the
+// tax split (SGST, CGST, and IGST for orders outside the state), then the money columns and everything else.
+// The tax amounts come from the server using the same maths as the invoice, so the sheet agrees with the bills.
+function exportOrdersToExcel(orders: OrderWithItems[], fileSuffix?: string) {
   const rows = orders.map((order) => ({
     'Order #': order.orderNumber,
     'Bill no.': order.invoiceNumber ?? '',
-    Date: new Date(order.createdAt).toLocaleDateString('en-IN'),
+    Date: new Date(order.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
     Customer: order.customerName,
-    Phone: order.phone,
-    Email: order.email ?? '',
-    Address: order.address,
-    City: order.city,
-    State: order.state ?? '',
-    Pincode: order.pincode,
-    'Billing address': order.billingAddress ?? '',
-    'Billing city': order.billingCity ?? '',
-    'Billing state': order.billingState ?? '',
-    'Billing pincode': order.billingPincode ?? '',
-    Items: order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
-    Subtotal: order.subtotal,
-    Shipping: order.shippingFee,
-    Packaging: order.packagingFee ?? 0,
-    Total: order.total,
-    'Shipping method': carrierLabel(order.shippingMethod),
-    Source: order.source === 'offline' ? 'Offline' : 'Online',
+    'Tracking ID': order.trackingNumber ?? '',
+    SGST: order.sgstAmount,
+    CGST: order.cgstAmount,
+    IGST: order.igstAmount,
+    'Taxable value': order.taxableValue,
+    'Shipping charge': order.shippingFee,
+    'Packaging charge': order.packagingFee ?? 0,
+    'Invoice total': order.total,
+    'Weight (kg)': kg(orderWeightGrams(order)),
     'Payment method': order.paymentMethod,
     'Payment status': order.paymentStatus,
-    Status: order.status,
-    'Tracking number': order.trackingNumber ?? '',
+    'Razorpay payment ID': order.razorpayPaymentId ?? '',
+    Items: order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
+    'Delivery via': carrierLabel(order.shippingMethod),
     Courier: order.courierName ?? '',
+    Source: order.source === 'offline' ? 'Offline' : 'Website',
+    Phone: order.phone,
+    Email: order.email ?? '',
+    'Ship to - address': order.address,
+    'Ship to - city': order.city,
+    'Ship to - state': order.state ?? '',
+    'Ship to - pincode': order.pincode,
+    'Bill to - address': order.billingAddress ?? '',
+    'Bill to - city': order.billingCity ?? '',
+    'Bill to - state': order.billingState ?? '',
+    'Bill to - pincode': order.billingPincode ?? '',
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(rows);
+  // Readable column widths (characters), and money columns formatted with two decimals.
+  const widths: Record<string, number> = {
+    'Order #': 10, 'Bill no.': 10, Date: 12, Customer: 24, 'Tracking ID': 18, SGST: 10, CGST: 10, IGST: 10, 'Taxable value': 13,
+    'Shipping charge': 14, 'Packaging charge': 15, 'Invoice total': 13, 'Weight (kg)': 12, 'Payment method': 15, 'Payment status': 14,
+    'Razorpay payment ID': 22, Items: 60, 'Delivery via': 12, Courier: 18, Source: 10, Phone: 15, Email: 26,
+    'Ship to - address': 40, 'Ship to - city': 16, 'Ship to - state': 16, 'Ship to - pincode': 11,
+    'Bill to - address': 40, 'Bill to - city': 16, 'Bill to - state': 16, 'Bill to - pincode': 11,
+  };
+  const headers = rows[0] ? Object.keys(rows[0]) : [];
+  worksheet['!cols'] = headers.map((h) => ({ wch: widths[h] ?? 14 }));
+  const moneyColumns = new Set(['SGST', 'CGST', 'IGST', 'Taxable value', 'Shipping charge', 'Packaging charge', 'Invoice total']);
+  headers.forEach((h, c) => {
+    if (!moneyColumns.has(h)) return;
+    for (let r = 1; r <= rows.length; r++) {
+      const cell = worksheet[XLSX.utils.encode_cell({ r, c })];
+      if (cell) cell.z = '#,##0.00';
+    }
+  });
+
+  // A second sheet with the totals, so the data sheet stays clean for pivots and imports.
+  const sum = (pick: (o: OrderWithItems) => number) => Math.round(orders.reduce((total, o) => total + pick(o), 0) * 100) / 100;
+  const summary = XLSX.utils.json_to_sheet([
+    { Item: 'Orders', Amount: orders.length },
+    { Item: 'Taxable value', Amount: sum((o) => o.taxableValue) },
+    { Item: 'SGST', Amount: sum((o) => o.sgstAmount) },
+    { Item: 'CGST', Amount: sum((o) => o.cgstAmount) },
+    { Item: 'IGST', Amount: sum((o) => o.igstAmount) },
+    { Item: 'Shipping charge', Amount: sum((o) => o.shippingFee) },
+    { Item: 'Packaging charge', Amount: sum((o) => o.packagingFee ?? 0) },
+    { Item: 'Invoice total', Amount: sum((o) => o.total) },
+  ]);
+  summary['!cols'] = [{ wch: 20 }, { wch: 16 }];
+  for (let r = 2; r <= 8; r++) { const cell = summary[XLSX.utils.encode_cell({ r, c: 1 })]; if (cell) cell.z = '#,##0.00'; }
+
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Orders');
+  XLSX.utils.book_append_sheet(workbook, summary, 'Totals');
   const date = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `gayathri-coffee-orders-${date}.xlsx`);
+  XLSX.writeFile(workbook, `gayathri-coffee-orders-${fileSuffix ?? date}.xlsx`);
+}
+
+// One sheet grouped by ship-to state: the state as a heading row, then its orders, then a subtotal row.
+// Same spelling in different cases/spacing counts as one state; orders with no state go last.
+function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: string) {
+  const groups = new Map<string, { name: string; orders: OrderWithItems[] }>();
+  for (const order of orders) {
+    const key = placeKey(order.state);
+    const group = groups.get(key) ?? { name: key ? order.state!.trim() : 'State not recorded', orders: [] };
+    group.orders.push(order);
+    groups.set(key, group);
+  }
+  const sorted = [...groups.entries()].sort(([ak, a], [bk, b]) => (ak === '' ? 1 : bk === '' ? -1 : a.name.localeCompare(b.name)));
+
+  // Order: order no., bill, date, customer, phone, address, weight, total, then the tax split, then everything else.
+  const columns = ['Order #', 'Bill no.', 'Date', 'Customer', 'Phone', 'Address', 'Weight (kg)', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST', 'City', 'Pincode', 'Items', 'Delivery via', 'Tracking ID', 'Payment method', 'Payment status', 'Status'];
+  const WEIGHT_COL = 6;
+  const MONEY_COLS = [7, 8, 9, 10, 11];
+  const blanks = (n: number) => Array<string>(n).fill('');
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const sumOf = (list: OrderWithItems[], pick: (o: OrderWithItems) => number) => round(list.reduce((s, o) => s + pick(o), 0));
+  const totalsRow = (label: string, list: OrderWithItems[]) => [
+    label, ...blanks(5), kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)),
+    sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount),
+  ];
+  const aoa: (string | number)[][] = [];
+  const headingRows: number[] = [];
+  const numberRows: number[] = []; // rows holding weight / money values
+  for (const [, group] of sorted) {
+    const groupGrams = group.orders.reduce((s, o) => s + orderWeightGrams(o), 0);
+    headingRows.push(aoa.length);
+    aoa.push([`${group.name} (${group.orders.length} order${group.orders.length === 1 ? '' : 's'} · ${formatKg(groupGrams)})`]);
+    aoa.push(columns);
+    for (const order of group.orders) {
+      numberRows.push(aoa.length);
+      aoa.push([
+        order.orderNumber,
+        order.invoiceNumber ?? '',
+        new Date(order.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
+        order.customerName,
+        order.phone,
+        order.address.replace(/\s*[\r\n]+\s*/g, ', '),
+        kg(orderWeightGrams(order)),
+        order.total,
+        round(order.total - order.shippingFee),
+        order.cgstAmount,
+        order.sgstAmount,
+        order.igstAmount,
+        order.city,
+        order.pincode,
+        order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
+        carrierLabel(order.shippingMethod),
+        order.trackingNumber ?? '',
+        order.paymentMethod,
+        order.paymentStatus,
+        order.status,
+      ]);
+    }
+    numberRows.push(aoa.length);
+    aoa.push(totalsRow(`Total - ${group.name}`, group.orders));
+    aoa.push([]);
+  }
+  numberRows.push(aoa.length);
+  aoa.push(totalsRow('Grand total', orders));
+
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+  worksheet['!cols'] = [10, 10, 12, 24, 15, 40, 12, 16, 16, 10, 10, 10, 16, 10, 60, 12, 18, 15, 14, 12].map((wch) => ({ wch }));
+  worksheet['!merges'] = headingRows.map((r) => ({ s: { r, c: 0 }, e: { r, c: columns.length - 1 } }));
+  for (const r of numberRows) {
+    const w = worksheet[XLSX.utils.encode_cell({ r, c: WEIGHT_COL })]; if (w) w.z = '#,##0.000';
+    for (const c of MONEY_COLS) { const cell = worksheet[XLSX.utils.encode_cell({ r, c })]; if (cell) cell.z = '#,##0.00'; }
+  }
+
+  // One line per state: how many orders, how much they weigh, and the money and tax totals.
+  const summaryRows: (string | number)[][] = [['State', 'Orders', 'Total weight (kg)', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST']];
+  const summaryLine = (name: string, list: OrderWithItems[]) => [name, list.length, kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)), sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount)];
+  for (const [, group] of sorted) summaryRows.push(summaryLine(group.name, group.orders));
+  summaryRows.push(summaryLine('All states', orders));
+  const summary = XLSX.utils.aoa_to_sheet(summaryRows);
+  summary['!cols'] = [24, 10, 18, 16, 16, 12, 12, 12].map((wch) => ({ wch }));
+  for (let r = 1; r < summaryRows.length; r++) {
+    const w = summary[XLSX.utils.encode_cell({ r, c: 2 })]; if (w) w.z = '#,##0.000';
+    for (let c = 3; c <= 7; c++) { const m = summary[XLSX.utils.encode_cell({ r, c })]; if (m) m.z = '#,##0.00'; }
+  }
+
+  // What to pack for each state: the same product and pack size added up across all its orders.
+  const itemRows: (string | number)[][] = [['State', 'Product', 'Pack size', 'Quantity', 'Weight (kg)']];
+  for (const [, group] of sorted) {
+    const lines = new Map<string, { product: string; size: string; quantity: number; grams: number }>();
+    for (const order of group.orders) {
+      for (const item of order.items) {
+        const pack = itemPack(item.name);
+        const lineKey = `${pack.product}|${pack.size ?? ''}`;
+        const line = lines.get(lineKey) ?? { product: pack.product, size: pack.size ?? '-', quantity: 0, grams: 0 };
+        line.quantity += item.quantity;
+        line.grams += pack.grams * item.quantity;
+        lines.set(lineKey, line);
+      }
+    }
+    for (const line of [...lines.values()].sort((a, b) => a.product.localeCompare(b.product))) itemRows.push([group.name, line.product, line.size, line.quantity, kg(line.grams)]);
+  }
+  const itemsSheet = XLSX.utils.aoa_to_sheet(itemRows);
+  itemsSheet['!cols'] = [24, 50, 12, 10, 14].map((wch) => ({ wch }));
+  for (let r = 1; r < itemRows.length; r++) { const w = itemsSheet[XLSX.utils.encode_cell({ r, c: 4 })]; if (w) w.z = '#,##0.000'; }
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'State wise');
+  XLSX.utils.book_append_sheet(workbook, summary, 'State summary');
+  XLSX.utils.book_append_sheet(workbook, itemsSheet, 'Items by state');
+  XLSX.writeFile(workbook, `gayathri-coffee-orders-by-state-${fileSuffix ?? new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 // A short sheet for the dispatch desk: just who, which order and which tracking number.
-function exportTrackingToExcel(orders: OrderWithItems[]) {
+function exportTrackingToExcel(orders: OrderWithItems[], fileSuffix?: string) {
   const rows = orders.map((order) => ({
     'Order number': order.orderNumber,
     'Bill number': order.invoiceNumber ?? '',
@@ -1202,7 +1372,7 @@ function exportTrackingToExcel(orders: OrderWithItems[]) {
   const worksheet = XLSX.utils.json_to_sheet(rows);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Tracking');
-  XLSX.writeFile(workbook, `gayathri-coffee-tracking-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(workbook, `gayathri-coffee-tracking-${fileSuffix ?? new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 type ChatSummary = {
@@ -1329,7 +1499,7 @@ function ChatThreadView({ phone, onBack }: { phone: string; onBack: () => void }
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="chat-thread">
       <div className="flex items-center gap-3 border-b border-[#decdb9] px-4 py-3">
-        <button type="button" onClick={onBack} className="grid size-8 place-items-center rounded-full text-[#67232d] hover:bg-[#efe1d2] md:hidden" aria-label="Back to chats"><ArrowRight size={16} className="rotate-180" /></button>
+        <button type="button" onClick={onBack} className="grid size-10 place-items-center sm:size-8 rounded-full text-[#67232d] hover:bg-[#efe1d2] md:hidden" aria-label="Back to chats"><ArrowRight size={16} className="rotate-180" /></button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-[#67232d]">{thread?.name ?? prettyPhone(phone)}</p>
           <p className="truncate text-xs text-[#9a7564]">{thread?.name ? prettyPhone(phone) : 'Not an existing customer'}</p>
@@ -1422,6 +1592,380 @@ function ChatThreadView({ phone, onBack }: { phone: string; onBack: () => void }
 }
 
 function WhatsAppTab() {
+  const [view, setView] = useState<'chats' | 'bulk' | 'templates'>('chats');
+  return (
+    <>
+      <div className="mx-auto flex max-w-[1100px] gap-2 px-5 pt-6 sm:px-8">
+        {([['chats', 'Chats'], ['bulk', 'Bulk messages'], ['templates', 'Templates']] as const).map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setView(id)} className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors ${view === id ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`} data-testid={`wa-view-${id}`}>{label}</button>
+        ))}
+      </div>
+      {view === 'chats' ? <WhatsAppChatsView /> : view === 'bulk' ? <BulkMessagePanel /> : <TemplatesPanel />}
+    </>
+  );
+}
+
+type BulkTemplate = { name: string; language: string; category: string; body: string; variableCount: number; supported: boolean };
+type BulkCustomer = { phone: string; name: string; city: string; state: string | null; orders: number; spent: number; lastOrderAt: string; firstOrderAt: string };
+type BulkParam = { type: 'name' | 'city' | 'text'; text: string };
+type BulkResult = { phone: string; ok: boolean; error?: string };
+
+// Pick approved template -> pick who gets it -> fill the variables -> send. Sends in batches of 20 so a long list never times out.
+function BulkMessagePanel() {
+  const { data: templates, error: templatesError, isLoading: templatesLoading } = useQuery({ queryKey: ['wa-bulk-templates'], queryFn: () => chatFetch<BulkTemplate[]>('/bulk/templates'), retry: false });
+  const { data: customers } = useQuery({ queryKey: ['wa-bulk-customers'], queryFn: () => chatFetch<BulkCustomer[]>('/bulk/customers') });
+
+  const [onlyMarketing, setOnlyMarketing] = useState(true);
+  const [templateKey, setTemplateKey] = useState('');
+  const [params, setParams] = useState<BulkParam[]>([]);
+  const [f, setF] = useState({ state: '', city: '', minOrders: '1', from: '', to: '', search: '' });
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [testPhone, setTestPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [results, setResults] = useState<BulkResult[]>([]);
+  const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const visibleTemplates = (templates ?? []).filter((t) => !onlyMarketing || t.category === 'MARKETING');
+  const template = (templates ?? []).find((t) => `${t.name}|${t.language}` === templateKey) ?? null;
+  const pickTemplate = (key: string) => {
+    setTemplateKey(key);
+    const chosen = (templates ?? []).find((t) => `${t.name}|${t.language}` === key);
+    setParams(Array.from({ length: chosen?.variableCount ?? 0 }, (_, i) => ({ type: i === 0 ? 'name' : 'text', text: '' })));
+    setNotice(null);
+  };
+
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const key = (v: string | null) => (v ?? '').trim().toLowerCase();
+  const matching = useMemo(
+    () =>
+      (customers ?? []).filter(
+        (c) =>
+          (!f.state || key(c.state) === f.state) &&
+          (!f.city || key(c.city) === f.city) &&
+          c.orders >= (Number(f.minOrders) || 1) &&
+          (!f.from || day(c.lastOrderAt) >= f.from) &&
+          (!f.to || day(c.lastOrderAt) <= f.to) &&
+          (!f.search || `${c.name} ${c.phone}`.toLowerCase().includes(f.search.toLowerCase())),
+      ),
+    [customers, f],
+  );
+  const recipients = matching.filter((c) => !excluded.has(c.phone));
+
+  const states = new Map<string, string>();
+  const cities = new Map<string, string>();
+  for (const c of customers ?? []) {
+    if (key(c.state) && !states.has(key(c.state))) states.set(key(c.state), c.state!.trim());
+    if (key(c.city) && (!f.state || key(c.state) === f.state) && !cities.has(key(c.city))) cities.set(key(c.city), c.city.trim());
+  }
+  const byName = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
+
+  const sample = recipients[0];
+  const preview = template
+    ? template.body.replace(/\{\{(\d+)\}\}/g, (_m, n) => {
+        const p = params[Number(n) - 1];
+        if (!p) return '…';
+        return p.type === 'name' ? (sample?.name.trim().split(/\s+/)[0] ?? 'Name') : p.type === 'city' ? (sample?.city ?? 'City') : p.text || '…';
+      })
+    : '';
+  const paramsReady = params.every((p) => p.type !== 'text' || p.text.trim().length > 0);
+  const canSend = Boolean(template?.supported) && paramsReady && !busy;
+
+  const post = (phones: string[]) =>
+    chatFetch<{ results: BulkResult[] }>('/bulk/send', {
+      method: 'POST',
+      body: JSON.stringify({ template: template!.name, language: template!.language, params: params.map((p) => (p.type === 'text' ? { type: 'text', text: p.text.trim() } : { type: p.type })), phones }),
+    });
+
+  const sendTest = async () => {
+    if (!canSend || testPhone.replace(/\D/g, '').length < 10) return;
+    setBusy(true); setNotice(null);
+    try {
+      const { results: r } = await post([testPhone]);
+      setNotice(r[0]?.ok ? { ok: true, message: 'Test accepted by WhatsApp. Check the phone - if it does not arrive, see the failed reason in the order/chat log.' } : { ok: false, message: r[0]?.error ?? 'Test failed.' });
+    } catch (err) {
+      setNotice({ ok: false, message: err instanceof Error ? err.message : 'Test failed.' });
+    } finally { setBusy(false); }
+  };
+
+  const sendAll = async () => {
+    if (!canSend || recipients.length === 0 || !template) return;
+    if (!window.confirm(`Send "${template.name}" to ${recipients.length} customer${recipients.length === 1 ? '' : 's'}? Each message is charged by WhatsApp. This cannot be undone.`)) return;
+    setBusy(true); setNotice(null); setResults([]); setProgress({ done: 0, total: recipients.length });
+    const all: BulkResult[] = [];
+    try {
+      for (let i = 0; i < recipients.length; i += 20) {
+        const chunk = recipients.slice(i, i + 20).map((c) => c.phone);
+        const { results: r } = await post(chunk);
+        all.push(...r);
+        setResults([...all]);
+        setProgress({ done: Math.min(i + 20, recipients.length), total: recipients.length });
+      }
+      const failed = all.filter((r) => !r.ok).length;
+      setNotice({ ok: failed === 0, message: `${all.length - failed} accepted by WhatsApp${failed ? `, ${failed} failed` : ''}. "Accepted" means Meta took it - delivery is confirmed later.` });
+    } catch (err) {
+      setNotice({ ok: false, message: `Stopped after ${all.length} of ${recipients.length}: ${err instanceof Error ? err.message : 'something went wrong'}` });
+    } finally { setBusy(false); setProgress(null); }
+  };
+
+  const field = 'mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-sm outline-none focus:border-[#c9a15a]';
+  const label = 'mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]';
+  const card = 'mt-5 rounded-[1.5rem] border border-[#decdb9] bg-white p-5 sm:p-6';
+
+  return (
+    <div className="mx-auto max-w-[1100px] px-5 pb-10 pt-4 sm:px-8" data-testid="bulk-whatsapp">
+      <h2 className="serif text-2xl text-[#67232d]">Bulk WhatsApp messages</h2>
+      <p className="mt-2 rounded-xl border border-[#c9a15a]/50 bg-[#c9a15a]/10 px-4 py-3 text-xs leading-relaxed text-[#67232d]">
+        Only message customers who agreed to receive offers from you - WhatsApp can restrict the number if people report or block it. Each message is charged by Meta, and only approved templates can be sent. Send a test to your own number first.
+      </p>
+
+      <section className={card}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className={label}>1 · Template</p>
+          <label className="flex items-center gap-2 text-xs text-[#775e53]"><input type="checkbox" checked={onlyMarketing} onChange={(e) => setOnlyMarketing(e.target.checked)} /> Marketing templates only</label>
+        </div>
+        {templatesLoading ? <p className="mt-3 text-sm text-[#9a7564]">Loading templates…</p> : null}
+        {templatesError ? <p className="mt-3 text-sm text-[#b83a36]">{templatesError instanceof Error ? templatesError.message : 'Could not load templates.'}</p> : null}
+        {templates && visibleTemplates.length === 0 ? <p className="mt-3 text-sm text-[#775e53]">No approved {onlyMarketing ? 'marketing ' : ''}templates yet. Create one in WhatsApp Manager (category: Marketing) and wait for Meta's approval{onlyMarketing ? ', or untick the box to see utility templates' : ''}.</p> : null}
+        <select value={templateKey} onChange={(e) => pickTemplate(e.target.value)} className={field} data-testid="select-bulk-template">
+          <option value="">Choose a template…</option>
+          {visibleTemplates.map((t) => <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`} disabled={!t.supported}>{t.name} · {t.category.toLowerCase()}{t.supported ? '' : ' (not supported)'}</option>)}
+        </select>
+
+        {template ? (
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <div className="space-y-3">
+              {params.length === 0 ? <p className="text-xs text-[#9a7564]">This template has no variables.</p> : null}
+              {params.map((p, i) => (
+                <div key={i}>
+                  <span className="text-xs text-[#775e53]">{`{{${i + 1}}}`} will be</span>
+                  <div className="mt-1 flex gap-2">
+                    <select value={p.type} onChange={(e) => setParams((cur) => cur.map((x, j) => (j === i ? { ...x, type: e.target.value as BulkParam['type'] } : x)))} className="rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-sm">
+                      <option value="name">Customer first name</option><option value="city">Customer city</option><option value="text">Same text for everyone</option>
+                    </select>
+                    {p.type === 'text' ? <input value={p.text} onChange={(e) => setParams((cur) => cur.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} placeholder="e.g. DIWALI10" className="min-w-0 flex-1 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-sm outline-none focus:border-[#c9a15a]" /> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div>
+              <p className={label}>Preview{sample ? ` · as ${sample.name.split(/\s+/)[0]}` : ''}</p>
+              <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#e7f5dc] px-4 py-3 text-sm text-[#2b3a2b]" data-testid="bulk-preview">{preview}</p>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      <section className={card}>
+        <p className={label}>2 · Who gets it</p>
+        <p className="mt-1 text-xs text-[#9a7564]">Customers from your orders (cancelled orders ignored), one row per phone number.</p>
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
+          <label className="block"><span className="text-xs text-[#775e53]">State</span>
+            <select value={f.state} onChange={(e) => setF({ ...f, state: e.target.value, city: '' })} className={field}><option value="">All states</option>{[...states].sort(byName).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+          </label>
+          <label className="block"><span className="text-xs text-[#775e53]">City</span>
+            <select value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} className={field}><option value="">All cities</option>{[...cities].sort(byName).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+          </label>
+          <label className="block"><span className="text-xs text-[#775e53]">Orders placed (at least)</span>
+            <input type="number" min={1} value={f.minOrders} onChange={(e) => setF({ ...f, minOrders: e.target.value })} className={field} />
+          </label>
+          <label className="block"><span className="text-xs text-[#775e53]">Last order from</span><input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className={field} /></label>
+          <label className="block"><span className="text-xs text-[#775e53]">Last order to</span><input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className={field} /></label>
+          <label className="block"><span className="text-xs text-[#775e53]">Search name / number</span><input value={f.search} onChange={(e) => setF({ ...f, search: e.target.value })} className={field} /></label>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-[#67232d]">
+          <span><span className="font-semibold">{recipients.length}</span> of {matching.length} selected</span>
+          <span className="flex gap-3 text-xs font-semibold underline">
+            <button type="button" onClick={() => setExcluded(new Set())}>Select all</button>
+            <button type="button" onClick={() => setExcluded(new Set(matching.map((c) => c.phone)))}>Select none</button>
+          </span>
+        </div>
+        <div className="mt-2 max-h-[320px] overflow-y-auto rounded-xl border border-[#decdb9]">
+          {matching.length === 0 ? <p className="p-4 text-sm text-[#9a7564]">No customers match these filters.</p> : null}
+          {matching.slice(0, 500).map((c) => (
+            <label key={c.phone} className="flex cursor-pointer items-center gap-3 border-b border-[#efe6d8] px-3 py-2 text-sm last:border-0 hover:bg-[#fdf8f1]">
+              <input type="checkbox" checked={!excluded.has(c.phone)} onChange={() => setExcluded((cur) => { const next = new Set(cur); if (next.has(c.phone)) next.delete(c.phone); else next.add(c.phone); return next; })} />
+              <span className="min-w-0 flex-1 truncate font-semibold text-[#67232d]">{c.name}</span>
+              <span className="hidden text-xs text-[#9a7564] sm:inline">{c.city}{c.state ? `, ${c.state}` : ''}</span>
+              <span className="text-xs text-[#775e53]">{c.orders} order{c.orders === 1 ? '' : 's'}</span>
+              <span className="mono text-xs text-[#775e53]">{c.phone}</span>
+            </label>
+          ))}
+          {matching.length > 500 ? <p className="p-3 text-xs text-[#9a7564]">Showing the first 500 of {matching.length}. All {matching.length} are included when you send.</p> : null}
+        </div>
+      </section>
+
+      <section className={card}>
+        <p className={label}>3 · Send</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="block"><span className="text-xs text-[#775e53]">Test number</span>
+            <input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="10-digit mobile" inputMode="numeric" className={`${field} w-[200px]`} data-testid="input-bulk-test-phone" />
+          </label>
+          <button type="button" disabled={!canSend || testPhone.replace(/\D/g, '').length < 10} onClick={() => void sendTest()} className="rounded-full border border-[#decdb9] bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-50" data-testid="button-bulk-test">Send test</button>
+          <button type="button" disabled={!canSend || recipients.length === 0} onClick={() => void sendAll()} className="rounded-full bg-[#b83a36] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#fdf8f1] disabled:opacity-50" data-testid="button-bulk-send">
+            {busy && progress ? `Sending ${progress.done}/${progress.total}…` : `Send to ${recipients.length}`}
+          </button>
+        </div>
+        {notice ? <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${notice.ok ? 'bg-[#d7ecd9] text-[#2f6b3f]' : 'bg-[#f7dcd9] text-[#8a2b27]'}`} data-testid="bulk-notice">{notice.message}</p> : null}
+        {results.some((r) => !r.ok) ? (
+          <div className="mt-3 max-h-[200px] overflow-y-auto rounded-lg border border-[#decdb9] p-3 text-xs text-[#8a2b27]">
+            {results.filter((r) => !r.ok).map((r) => <p key={r.phone}><span className="mono">{r.phone}</span> - {r.error}</p>)}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+type WaTemplate = { name: string; status: string; category: string; language: string; header: string | null; body: string; footer: string | null; buttons: { type: string; text: string; url: string | null }[]; rejectedReason: string | null };
+
+const TEMPLATE_STATUS: Record<string, { label: string; cls: string }> = {
+  APPROVED: { label: 'Approved', cls: 'bg-[#d7ecd9] text-[#2f6b3f]' },
+  PENDING: { label: 'Waiting for approval', cls: 'bg-[#f6d9a8] text-[#8a5a2b]' },
+  IN_APPEAL: { label: 'In appeal', cls: 'bg-[#f6d9a8] text-[#8a5a2b]' },
+  REJECTED: { label: 'Rejected', cls: 'bg-[#f7dcd9] text-[#8a2b27]' },
+  PAUSED: { label: 'Paused', cls: 'bg-[#decdb9]/70 text-[#775e53]' },
+  DISABLED: { label: 'Disabled', cls: 'bg-[#decdb9]/70 text-[#775e53]' },
+};
+
+// A WhatsApp-style bubble. {{1}}, {{2}} show the sample values (or stay as markers while there are none).
+function TemplatePreview({ body, footer, header, examples, button }: { body: string; footer?: string | null; header?: string | null; examples?: string[]; button?: { text: string; url?: string | null }[] }) {
+  const fill = (text: string) => text.replace(/\{\{(\d+)\}\}/g, (m, n) => examples?.[Number(n) - 1]?.trim() || m);
+  return (
+    <div className="rounded-2xl bg-[#e7ddd0] p-4" data-testid="template-preview">
+      <div className="max-w-[320px] rounded-xl rounded-tl-sm bg-white px-3.5 py-2.5 text-sm text-[#2b2b2b] shadow-sm">
+        {header ? <p className="mb-1 font-semibold">{fill(header)}</p> : null}
+        <p className="whitespace-pre-wrap break-words">{fill(body) || <span className="text-[#9a7564]">Your message appears here…</span>}</p>
+        {footer ? <p className="mt-1.5 text-xs text-[#8a8a8a]">{footer}</p> : null}
+        <p className="mt-1 text-right text-[10px] text-[#8a8a8a]">{new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })}</p>
+      </div>
+      {button?.filter((b) => b.text).map((b) => (
+        <div key={b.text} className="mt-1 max-w-[320px] rounded-xl bg-white px-3.5 py-2 text-center text-sm font-semibold text-[#128c7e] shadow-sm" title={b.url ?? undefined}>↗ {b.text}</div>
+      ))}
+    </div>
+  );
+}
+
+// Every template with its approval status and a preview, plus a form to submit a new one to Meta.
+function TemplatesPanel() {
+  const queryClient = useQueryClient();
+  const { data: templates, error, isLoading, isFetching, refetch } = useQuery({ queryKey: ['wa-templates'], queryFn: () => chatFetch<WaTemplate[]>('/templates'), retry: false, refetchInterval: 60_000 });
+  const [open, setOpen] = useState<string | null>(null);
+  const [form, setForm] = useState({ name: '', category: 'MARKETING', body: '', footer: '', buttonText: '', buttonUrl: '' });
+  const [examples, setExamples] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const variableCount = new Set([...form.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size;
+  const sampleValues = Array.from({ length: variableCount }, (_, i) => examples[i] ?? '');
+  const buttonOk = !form.buttonText.trim() && !form.buttonUrl.trim() ? true : form.buttonText.trim().length > 0 && /^https:\/\/\S+\.\S+/.test(form.buttonUrl.trim());
+  const ready = buttonOk && /^[a-z][a-z0-9_]*$/.test(form.name) && form.body.trim().length > 0 && sampleValues.every((v) => v.trim().length > 0);
+  const addVariable = () => setForm((f) => ({ ...f, body: `${f.body}{{${new Set([...f.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size + 1}}}` }));
+
+  const submit = async () => {
+    setSubmitting(true); setNotice(null);
+    try {
+      await chatFetch('/templates', { method: 'POST', body: JSON.stringify({ name: form.name, category: form.category, language: 'en', body: form.body.trim(), footer: form.footer.trim() || undefined, button: form.buttonText.trim() ? { text: form.buttonText.trim(), url: form.buttonUrl.trim() } : undefined, examples: sampleValues.map((v) => v.trim()) }) });
+      setNotice({ ok: true, message: 'Submitted to WhatsApp. It shows as "Waiting for approval" below; Meta usually replies within minutes to a day.' });
+      setForm({ name: '', category: 'MARKETING', body: '', footer: '', buttonText: '', buttonUrl: '' }); setExamples([]);
+      await queryClient.invalidateQueries({ queryKey: ['wa-templates'] });
+    } catch (err) {
+      setNotice({ ok: false, message: err instanceof Error ? err.message : 'Could not submit the template.' });
+    } finally { setSubmitting(false); }
+  };
+
+  const field = 'mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-sm outline-none focus:border-[#c9a15a]';
+  const label = 'mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]';
+  const rank = (status: string) => { const i = ['PENDING', 'IN_APPEAL', 'REJECTED', 'APPROVED'].indexOf(status); return i === -1 ? 9 : i; };
+  const sorted = [...(templates ?? [])].sort((a, b) => rank(a.status) - rank(b.status) || a.name.localeCompare(b.name));
+
+  return (
+    <div className="mx-auto max-w-[1100px] px-5 pb-10 pt-4 sm:px-8" data-testid="wa-templates">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="serif text-2xl text-[#67232d]">Message templates</h2>
+        <button type="button" onClick={() => void refetch()} className="text-xs font-semibold text-[#775e53] underline">{isFetching ? 'Refreshing…' : 'Refresh status'}</button>
+      </div>
+      <p className="mt-1 text-xs text-[#9a7564]">WhatsApp only lets you send approved templates. Write one below, preview it, and submit it to Meta - approved ones then show up in Bulk messages.</p>
+
+      <section className="mt-5 rounded-[1.5rem] border border-[#decdb9] bg-white p-5 sm:p-6">
+        <p className={label}>New template</p>
+        <div className="mt-3 grid gap-5 md:grid-cols-2">
+          <div className="space-y-3">
+            <label className="block"><span className="text-xs text-[#775e53]">Template name</span>
+              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} placeholder="gc_diwali_offer_v1" className={field} data-testid="input-template-name" />
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">Category</span>
+              <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className={field}>
+                <option value="MARKETING">Marketing - offers, launches, promotions</option>
+                <option value="UTILITY">Utility - order and account updates</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="flex items-center justify-between text-xs text-[#775e53]">Message <button type="button" onClick={addVariable} className="font-semibold text-[#b83a36]">+ Add variable</button></span>
+              <textarea value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} rows={5} maxLength={1024} placeholder={'Hi {{1}}, our new festive blend is here. Use code {{2}} for 10% off.'} className={field} data-testid="input-template-body" />
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">Footer (optional)</span>
+              <input value={form.footer} onChange={(e) => setForm({ ...form, footer: e.target.value })} maxLength={60} placeholder="Gayathri Coffee Works" className={field} />
+            </label>
+            <div>
+              <p className="text-xs text-[#775e53]">Link button (optional) - opens a web page when tapped</p>
+              <div className="grid grid-cols-[1fr_2fr] gap-2">
+                <input value={form.buttonText} onChange={(e) => setForm({ ...form, buttonText: e.target.value })} maxLength={25} placeholder="Shop now" className={field} data-testid="input-template-button-text" />
+                <input value={form.buttonUrl} onChange={(e) => setForm({ ...form, buttonUrl: e.target.value })} placeholder="https://www.gayathricoffee.com" className={field} data-testid="input-template-button-url" />
+              </div>
+              {form.buttonUrl.trim() && !buttonOk ? <p className="mt-1 text-xs text-[#b83a36]">Add the button text and a full link starting with https://</p> : null}
+            </div>
+            {variableCount > 0 ? (
+              <div>
+                <p className="text-xs text-[#775e53]">Sample value for each variable (Meta uses these to review it)</p>
+                {sampleValues.map((value, i) => (
+                  <input key={i} value={value} onChange={(e) => setExamples((cur) => { const next = [...cur]; next[i] = e.target.value; return next; })} placeholder={`{{${i + 1}}} e.g. ${i === 0 ? 'Ravi' : 'DIWALI10'}`} className={field} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div>
+            <p className={label}>Preview</p>
+            <div className="mt-2"><TemplatePreview body={form.body} footer={form.footer} examples={sampleValues} button={[{ text: form.buttonText, url: form.buttonUrl }]} /></div>
+            <p className="mt-3 text-xs leading-relaxed text-[#9a7564]">Tips for approval: no variable at the very start or end, no all-caps shouting or misleading claims, and marketing templates should be clear about who is sending them.</p>
+            <button type="button" disabled={!ready || submitting} onClick={() => void submit()} className="mt-4 rounded-full bg-[#b83a36] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#fdf8f1] disabled:opacity-50" data-testid="button-submit-template">{submitting ? 'Submitting…' : 'Submit for approval'}</button>
+            {notice ? <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${notice.ok ? 'bg-[#d7ecd9] text-[#2f6b3f]' : 'bg-[#f7dcd9] text-[#8a2b27]'}`}>{notice.message}</p> : null}
+          </div>
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <p className={label}>Your templates</p>
+        {isLoading ? <p className="mt-3 text-sm text-[#9a7564]">Loading…</p> : null}
+        {error ? <p className="mt-3 text-sm text-[#b83a36]">{error instanceof Error ? error.message : 'Could not load templates.'}</p> : null}
+        <div className="mt-3 space-y-2">
+          {sorted.map((t) => {
+            const status = TEMPLATE_STATUS[t.status] ?? { label: t.status, cls: 'bg-[#decdb9]/70 text-[#775e53]' };
+            const rowKey = `${t.name}|${t.language}`;
+            const isOpen = open === rowKey;
+            return (
+              <div key={rowKey} className="rounded-2xl border border-[#decdb9] bg-white">
+                <button type="button" onClick={() => setOpen(isOpen ? null : rowKey)} className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left" data-testid={`template-row-${t.name}`}>
+                  <span className="min-w-0"><span className="mono text-sm font-semibold text-[#67232d]">{t.name}</span> <span className="text-xs text-[#9a7564]">· {t.category.toLowerCase()} · {t.language}</span></span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[.08em] ${status.cls}`}>{status.label}</span>
+                </button>
+                {isOpen ? (
+                  <div className="border-t border-[#efe6d8] px-4 py-3">
+                    {t.rejectedReason ? <p className="mb-2 text-xs text-[#8a2b27]">Rejected: {t.rejectedReason.replace(/_/g, ' ').toLowerCase()}. Fix it and submit again under a new name.</p> : null}
+                    <TemplatePreview body={t.body} footer={t.footer} header={t.header} button={t.buttons} />
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function WhatsAppChatsView() {
   const now = useNow();
   const [selected, setSelected] = useState<string | null>(null);
   const { data: chats, isLoading } = useQuery({
@@ -1525,6 +2069,9 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const [billingCity, setBillingCity] = useState(editing?.billingCity ?? '');
   const [billingState, setBillingState] = useState(editing?.billingState ?? 'Karnataka');
   const [billingPincode, setBillingPincode] = useState(editing?.billingPincode ?? '');
+  // Same city/state suggestions as the checkout: the built-in list plus places looked up while typing.
+  const shippingPlaces = usePlaceSearch(city, state);
+  const billingPlaces = usePlaceSearch(billingCity, billingState);
   // Website orders keep their verified payment; only offline orders can change payment, status and date.
   const isOnline = Boolean(editing && editing.source !== 'offline');
   const [items, setItems] = useState<ManualItemDraft[]>(
@@ -1671,8 +2218,22 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
             {delivery !== 'pickup' ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">Delivery address *</span><textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} className={field} data-testid="input-manual-address" /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">City</span><input value={city} onChange={(e) => setCity(e.target.value)} className={field} /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">State</span><input value={state} onChange={(e) => setState(e.target.value)} className={field} /></label>
+                <div className="block"><span className="text-xs text-[#775e53]">City</span>
+                  <TypeAhead
+                    value={city}
+                    onChange={(next) => { setCity(next); const matched = !state ? stateForCity(next) : null; if (matched) setState(matched); }}
+                    options={state ? CITIES_BY_STATE[state] ?? ALL_CITIES : ALL_CITIES}
+                    extraOptions={shippingPlaces.names}
+                    loading={shippingPlaces.loading}
+                    allowFreeText
+                    placeholder="Start typing the city"
+                    inputClassName={field}
+                    testId="input-manual-city"
+                  />
+                </div>
+                <div className="block"><span className="text-xs text-[#775e53]">State</span>
+                  <TypeAhead value={state} onChange={setState} options={INDIAN_STATES} allowFreeText={false} placeholder="Start typing the state" inputClassName={field} testId="select-manual-state" />
+                </div>
                 <label className="block"><span className="text-xs text-[#775e53]">Pincode *</span><input value={pincode} onChange={(e) => setPincode(e.target.value)} inputMode="numeric" maxLength={6} className={field} /></label>
               </div>
             ) : null}
@@ -1683,8 +2244,22 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
             {billDifferent ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid="section-manual-billing">
                 <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">Billing address *</span><textarea value={billingAddress} onChange={(e) => setBillingAddress(e.target.value)} rows={2} className={field} data-testid="input-manual-billing-address" /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">City</span><input value={billingCity} onChange={(e) => setBillingCity(e.target.value)} className={field} /></label>
-                <label className="block"><span className="text-xs text-[#775e53]">State</span><input value={billingState} onChange={(e) => setBillingState(e.target.value)} className={field} /></label>
+                <div className="block"><span className="text-xs text-[#775e53]">City</span>
+                  <TypeAhead
+                    value={billingCity}
+                    onChange={(next) => { setBillingCity(next); const matched = !billingState ? stateForCity(next) : null; if (matched) setBillingState(matched); }}
+                    options={billingState ? CITIES_BY_STATE[billingState] ?? ALL_CITIES : ALL_CITIES}
+                    extraOptions={billingPlaces.names}
+                    loading={billingPlaces.loading}
+                    allowFreeText
+                    placeholder="Start typing the city"
+                    inputClassName={field}
+                    testId="input-manual-billing-city"
+                  />
+                </div>
+                <div className="block"><span className="text-xs text-[#775e53]">State</span>
+                  <TypeAhead value={billingState} onChange={setBillingState} options={INDIAN_STATES} allowFreeText={false} placeholder="Start typing the state" inputClassName={field} testId="select-manual-billing-state" />
+                </div>
                 <label className="block"><span className="text-xs text-[#775e53]">Pincode *</span><input value={billingPincode} onChange={(e) => setBillingPincode(e.target.value)} inputMode="numeric" maxLength={6} className={field} /></label>
               </div>
             ) : null}
@@ -1714,7 +2289,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
                   </div>
                   <label className="block"><span className="text-[9px] uppercase text-[#9a7564]">Price ₹</span><input value={item.price} onChange={(e) => setItem(item.key, { price: e.target.value })} inputMode="numeric" className="w-full rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-xs outline-none" data-testid="input-manual-price" /></label>
                   <label className="block"><span className="text-[9px] uppercase text-[#9a7564]">Qty</span><input value={item.quantity} onChange={(e) => setItem(item.key, { quantity: e.target.value })} inputMode="numeric" className="w-full rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-xs outline-none" /></label>
-                  <button type="button" onClick={() => setItems((current) => (current.length > 1 ? current.filter((i) => i.key !== item.key) : current))} disabled={items.length === 1} className="grid size-8 place-items-center rounded-full text-[#b83a36] disabled:opacity-30" aria-label="Remove item"><Trash2 size={14} /></button>
+                  <button type="button" onClick={() => setItems((current) => (current.length > 1 ? current.filter((i) => i.key !== item.key) : current))} disabled={items.length === 1} className="grid size-10 place-items-center sm:size-8 rounded-full text-[#b83a36] disabled:opacity-30" aria-label="Remove item"><Trash2 size={14} /></button>
                 </div>
               ))}
             </div>
@@ -1776,6 +2351,256 @@ const canEditOrder = (order: OrderWithItems) =>
 // An order still needs dispatching if it isn't finished or cancelled and has no tracking number yet.
 const needsDispatch = (order: OrderWithItems) => !['shipped', 'delivered', 'cancelled'].includes(order.status) && !order.trackingNumber;
 
+const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const shiftDay = (day: string, days: number) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+type ExportFilters = { from: string; to: string; status: string; payment: string; delivery: string; source: string; state?: string; city?: string };
+
+// Same place typed in different cases/spacing ("bengaluru ", "Bengaluru") counts as one.
+const placeKey = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
+
+// Weight of what was ordered, read from the pack size inside each item's name ("Pure Coffee · 500 g · Coarse").
+// Same rules as the server (item-format.ts): kg/l = 1000 g, ml counts as g, an unknown size counts as 0.
+const SIZE_PART = /^(\d+(?:\.\d+)?)\s*(g|gm|gms|gram|grams|kg|kgs|ml|l|ltr)$/i;
+function itemPack(name: string): { size: string | null; grams: number; product: string } {
+  const parts = name.split(/\s+·\s+/).map((part) => part.trim()).filter(Boolean);
+  const rest: string[] = [];
+  let size: string | null = null;
+  let grams = 0;
+  for (const part of parts) {
+    const match = !size ? part.match(SIZE_PART) : null;
+    if (match) {
+      size = part;
+      const unit = match[2]!.toLowerCase();
+      grams = unit.startsWith('k') || unit === 'l' || unit === 'ltr' ? Number(match[1]) * 1000 : Number(match[1]);
+    } else if (!/(grind|coarse|medium|fine|roasted beans|whole bean)/i.test(part) || rest.length === 0) rest.push(part);
+  }
+  return { size, grams, product: rest.join(' · ') || name };
+}
+const orderWeightGrams = (order: OrderWithItems) => order.items.reduce((sum, item) => sum + itemPack(item.name).grams * item.quantity, 0);
+const kg = (grams: number) => Math.round(grams) / 1000;
+const formatKg = (grams: number) => `${kg(grams).toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg`;
+
+// Pick exactly which orders go into the Excel file: a date range (from - to), plus status, payment,
+// delivery method and source. Shows how many orders match before anything is downloaded.
+function ExportDialog({ orders, initial, onClose, stateWise = false }: { orders: OrderWithItems[]; initial: ExportFilters; onClose: () => void; stateWise?: boolean }) {
+  const can = useCan();
+  const [f, setF] = useState<ExportFilters>(initial);
+  const set = (patch: Partial<ExportFilters>) => setF((current) => ({ ...current, ...patch }));
+
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const matching = orders.filter(
+    (order) =>
+      (!f.from || day(order.createdAt) >= f.from) &&
+      (!f.to || day(order.createdAt) <= f.to) &&
+      (f.status === 'all' ? order.status !== 'cancelled' : order.status === f.status) &&
+      (f.payment === 'all' || order.paymentStatus === f.payment) &&
+      (f.delivery === 'all' || order.shippingMethod === f.delivery) &&
+      (f.source === 'all' || order.source === f.source) &&
+      (!f.state || placeKey(order.state) === f.state) &&
+      (!f.city || placeKey(order.city) === f.city),
+  );
+
+  // Choices come from the orders themselves; cities narrow down to the chosen state.
+  const states = new Map<string, string>();
+  const cities = new Map<string, string>();
+  for (const order of orders) {
+    const stateKey = placeKey(order.state);
+    if (stateKey && !states.has(stateKey)) states.set(stateKey, order.state!.trim());
+    const cityKey = placeKey(order.city);
+    if (cityKey && (!f.state || stateKey === f.state) && !cities.has(cityKey)) cities.set(cityKey, order.city.trim());
+  }
+  const byName = (a: [string, string], b: [string, string]) => a[1].localeCompare(b[1]);
+  const revenue = matching.reduce((sum, o) => sum + o.total, 0);
+  const totalGrams = matching.reduce((sum, o) => sum + orderWeightGrams(o), 0);
+  // Weight per state, shown before downloading (state-wise dialog).
+  const stateWeights = new Map<string, { name: string; orders: number; grams: number }>();
+  for (const o of matching) {
+    const k = placeKey(o.state);
+    const row = stateWeights.get(k) ?? { name: k ? o.state!.trim() : 'State not recorded', orders: 0, grams: 0 };
+    row.orders += 1; row.grams += orderWeightGrams(o);
+    stateWeights.set(k, row);
+  }
+  const cancelledLeftOut = f.status === 'all' ? orders.filter((o) => o.status === 'cancelled' && (!f.from || day(o.createdAt) >= f.from) && (!f.to || day(o.createdAt) <= f.to)).length : 0;
+
+  const today = istToday();
+  const monthStart = `${today.slice(0, 8)}01`;
+  const lastMonthEnd = shiftDay(monthStart, -1);
+  const presets: { label: string; from: string; to: string }[] = [
+    { label: 'Today', from: today, to: today },
+    { label: 'Yesterday', from: shiftDay(today, -1), to: shiftDay(today, -1) },
+    { label: 'Last 7 days', from: shiftDay(today, -6), to: today },
+    { label: 'Last 30 days', from: shiftDay(today, -29), to: today },
+    { label: 'This month', from: monthStart, to: today },
+    { label: 'Last month', from: `${lastMonthEnd.slice(0, 8)}01`, to: lastMonthEnd },
+    { label: 'All time', from: '', to: '' },
+  ];
+
+  const range = f.from || f.to ? `${f.from || 'start'}_to_${f.to || 'today'}` : 'all';
+  const field = 'mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-sm outline-none focus:border-[#c9a15a]';
+  const label = 'mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]';
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#3a161e]/45 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" data-testid="modal-export-orders">
+      <div className="sheet-in flex max-h-[92vh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-[1.5rem] bg-[#fdf8f1] sm:rounded-[1.5rem]">
+        <div className="flex items-center justify-between border-b border-[#decdb9] px-6 py-4">
+          <div>
+            <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Excel</p>
+            <h2 className="serif text-xl text-[#67232d]">{stateWise ? 'State wise excel' : 'Export orders'}</h2>
+          </div>
+          <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-full text-[#67232d] hover:bg-[#efe1d2]" aria-label="Close"><X size={18} /></button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          <section>
+            <p className={label}>Date range</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {presets.map((preset) => (
+                <button key={preset.label} type="button" onClick={() => set({ from: preset.from, to: preset.to })} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${f.from === preset.from && f.to === preset.to ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`}>
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <label className="block"><span className="text-xs text-[#775e53]">From</span><input type="date" value={f.from} max={f.to || undefined} onChange={(e) => set({ from: e.target.value })} className={field} data-testid="input-export-from" /></label>
+              <label className="block"><span className="text-xs text-[#775e53]">To</span><input type="date" value={f.to} min={f.from || undefined} onChange={(e) => set({ to: e.target.value })} className={field} data-testid="input-export-to" /></label>
+            </div>
+          </section>
+
+          <section className="grid grid-cols-2 gap-3">
+            <label className="block"><span className="text-xs text-[#775e53]">Order status</span>
+              <select value={f.status} onChange={(e) => set({ status: e.target.value })} className={`${field} capitalize`}><option value="all">All statuses</option>{ORDER_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}</select>
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">Payment</span>
+              <select value={f.payment} onChange={(e) => set({ payment: e.target.value })} className={field}>
+                <option value="all">Any payment</option><option value="paid">Paid</option><option value="pending">Payment pending</option><option value="failed">Payment failed</option><option value="refunded">Refunded</option><option value="partially_refunded">Partly refunded</option>
+              </select>
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">Delivery</span>
+              <select value={f.delivery} onChange={(e) => set({ delivery: e.target.value })} className={field}><option value="all">All delivery types</option><option value="india_post">India Post</option><option value="shiprocket">Shiprocket</option><option value="pickup">Collected in store</option></select>
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">Source</span>
+              <select value={f.source} onChange={(e) => set({ source: e.target.value })} className={field}><option value="all">Website + offline</option><option value="online">Website only</option><option value="offline">Offline only</option></select>
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">State</span>
+              <select value={f.state ?? ''} onChange={(e) => set({ state: e.target.value, city: '' })} className={field} data-testid="select-export-state">
+                <option value="">All states</option>{[...states].sort(byName).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select>
+            </label>
+            <label className="block"><span className="text-xs text-[#775e53]">City</span>
+              <select value={f.city ?? ''} onChange={(e) => set({ city: e.target.value })} className={field} data-testid="select-export-city">
+                <option value="">All cities</option>{[...cities].sort(byName).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select>
+            </label>
+          </section>
+
+          <div className="rounded-xl border border-[#c9a15a]/50 bg-[#c9a15a]/10 px-4 py-3 text-sm text-[#67232d]" data-testid="text-export-summary">
+            <span className="font-semibold">{matching.length}</span> order{matching.length === 1 ? '' : 's'} match
+            {matching.length > 0 && can('export') ? <span className="text-[#775e53]"> · {formatPrice(revenue)}</span> : null}
+            {matching.length > 0 ? <span className="text-[#775e53]" data-testid="text-export-weight"> · {formatKg(totalGrams)}</span> : null}
+            {stateWise && matching.length > 0 ? (
+              <span className="mt-2 block max-h-[180px] overflow-y-auto border-t border-[#c9a15a]/40 pt-2 text-xs text-[#775e53]" data-testid="table-state-weights">
+                {[...stateWeights.entries()].sort(([ak, a], [bk, b]) => (ak === '' ? 1 : bk === '' ? -1 : a.name.localeCompare(b.name))).map(([k, row]) => (
+                  <span key={k} className="flex justify-between gap-3 py-0.5"><span>{row.name} <span className="text-[#9a7564]">· {row.orders} order{row.orders === 1 ? '' : 's'}</span></span><span className="font-semibold text-[#67232d]">{formatKg(row.grams)}</span></span>
+                ))}
+              </span>
+            ) : null}
+            {cancelledLeftOut > 0 ? <span className="mt-1 block text-xs text-[#775e53]">{cancelledLeftOut} cancelled order{cancelledLeftOut === 1 ? '' : 's'} left out. Choose the Cancelled status above to export them.</span> : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#decdb9] bg-[#f1e5d8] px-6 py-4">
+          <button type="button" onClick={() => setF({ from: '', to: '', status: 'all', payment: 'all', delivery: 'all', source: 'all', state: '', city: '' })} className="text-xs font-semibold text-[#775e53] underline">Reset</button>
+          <div className="flex flex-wrap gap-2">
+            {stateWise ? (
+              <button type="button" disabled={matching.length === 0} onClick={() => exportOrdersByStateToExcel(matching, range)} className="flex items-center gap-2 rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-50" data-testid="button-export-orders-by-state-excel">
+                Download state wise excel <ExternalLink size={13} />
+              </button>
+            ) : <>
+            <button type="button" disabled={matching.length === 0} onClick={() => exportTrackingToExcel(matching, range)} className="flex items-center gap-2 rounded-full border border-[#decdb9] bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-50" data-testid="button-export-tracking-excel">
+              Tracking sheet <ExternalLink size={13} />
+            </button>
+            {can('export') ? (
+              <button type="button" disabled={matching.length === 0} onClick={() => exportOrdersToExcel(matching, range)} className="flex items-center gap-2 rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-50" data-testid="button-export-orders-excel">
+                Download {matching.length} orders <ExternalLink size={13} />
+              </button>
+            ) : null}
+            </>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type AbandonedCheckout = {
+  id: string; orderNumber: string; customerName: string; phone: string; email: string | null; city: string; total: number;
+  items: { name: string; quantity: number; price: number }[]; createdAt: string;
+};
+
+// A checkout that was started (so it holds an order number) but never paid. Shown in the list so the numbers
+// have no unexplained gaps - it is not an order and is not counted anywhere.
+function AbandonedRow({ checkout, onOpen }: { checkout: AbandonedCheckout; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-[1.25rem] border border-dashed border-[#c9b8a4] bg-[#fbf6ee] p-3.5 text-left opacity-90 transition-colors hover:border-[#c9a15a] sm:flex sm:gap-4 sm:p-4"
+      data-testid={`row-abandoned-${checkout.orderNumber}`}
+    >
+      <div className="min-w-0 sm:flex-1">
+        <p className="product-name text-base text-[#9a7564]">{checkout.orderNumber}</p>
+        <p className="truncate text-xs text-[#9a7564]">{checkout.customerName || 'Unknown'} · {new Date(checkout.createdAt).toLocaleDateString('en-IN')} · {checkout.items.length} item{checkout.items.length === 1 ? '' : 's'} · payment not completed</p>
+      </div>
+      <span className="mono shrink-0 text-right text-sm text-[#9a7564] sm:order-last sm:w-20">{formatPrice(checkout.total)}</span>
+      <span className="w-fit rounded-full bg-[#decdb9] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.08em] text-[#775e53] sm:px-3 sm:tracking-[.1em]">Abandoned</span>
+    </button>
+  );
+}
+
+function AbandonedModal({ checkout, onClose }: { checkout: AbandonedCheckout; onClose: () => void }) {
+  const phoneDigits = checkout.phone.replace(/\D/g, '').slice(-10);
+  return (
+    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#3a161e]/45 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" data-testid="modal-abandoned">
+      <div className="sheet-in flex max-h-[90vh] w-full max-w-[520px] flex-col overflow-hidden rounded-t-[1.5rem] bg-[#fdf8f1] sm:rounded-[1.5rem]">
+        <div className="flex items-center justify-between border-b border-[#decdb9] px-6 py-4">
+          <div>
+            <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Abandoned checkout</p>
+            <h2 className="serif text-xl text-[#67232d]">{checkout.orderNumber}</h2>
+          </div>
+          <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-full text-[#67232d] hover:bg-[#efe1d2]" aria-label="Close"><X size={18} /></button>
+        </div>
+        <div className="space-y-4 overflow-y-auto px-6 py-5">
+          <p className="rounded-xl border border-[#c9a15a]/50 bg-[#c9a15a]/10 px-4 py-3 text-xs leading-relaxed text-[#775e53]">
+            This customer opened the payment window on {new Date(checkout.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true })} but the payment was not completed, so no order was created. The number is kept here so your order numbers have no unexplained gaps. If they pay later, it becomes a normal order automatically.
+          </p>
+          <div className="rounded-xl border border-[#decdb9] bg-white p-4">
+            <p className="text-sm font-semibold text-[#67232d]">{checkout.customerName || 'Unknown'}</p>
+            <p className="mt-1 text-xs text-[#775e53]">{checkout.phone || 'No phone'}{checkout.city ? ` · ${checkout.city}` : ''}</p>
+            {checkout.email ? <p className="mt-0.5 break-all text-xs text-[#775e53]">{checkout.email}</p> : null}
+            {phoneDigits.length === 10 ? (
+              <a href={`https://wa.me/91${phoneDigits}`} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[#b83a36]"><MessageCircle size={13} /> Message on WhatsApp</a>
+            ) : null}
+          </div>
+          <div className="rounded-xl border border-[#decdb9] bg-white p-4">
+            <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">They were buying</p>
+            <div className="mt-2 space-y-1.5">
+              {checkout.items.map((item, i) => (
+                <div key={i} className="flex justify-between gap-3 text-sm text-[#67232d]"><span>{item.name} × {item.quantity}</span><span className="mono">{formatPrice(item.price * item.quantity)}</span></div>
+              ))}
+            </div>
+            <div className="mt-3 flex justify-between border-t border-[#decdb9] pt-3 text-sm font-semibold text-[#67232d]"><span>Total at checkout</span><span className="mono">{formatPrice(checkout.total)}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function OrdersTab() {
   // Shiprocket/Razorpay webhooks update orders server-side outside of any
   // click here, so poll instead of relying solely on manual invalidation.
@@ -1791,6 +2616,8 @@ function OrdersTab() {
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [exporting, setExporting] = useState<false | 'orders' | 'state'>(false);
+  const [openAbandoned, setOpenAbandoned] = useState<AbandonedCheckout | null>(null);
   const [reconcile, setReconcile] = useState<{ busy: boolean; message: string | null; unmatched: ReconcileUnmatched[] }>({ busy: false, message: null, unmatched: [] });
   const queryClient = useQueryClient();
   const can = useCan();
@@ -1816,6 +2643,16 @@ function OrdersTab() {
     }
   };
   useEffect(() => { if (can('payments')) void checkPayments(true); }, []);
+  const { data: abandoned } = useQuery({
+    queryKey: ['admin-abandoned-checkouts'],
+    queryFn: async () => {
+      const res = await fetch('/api/admin/abandoned-checkouts', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('abandoned');
+      return (await res.json()) as AbandonedCheckout[];
+    },
+    enabled: can('orders.view'),
+    refetchInterval: 30_000,
+  });
   const selectedOrder = selectedId ? (orders?.find((o) => o.id === selectedId) ?? null) : null;
 
   const inTab = (order: OrderWithItems, tab: OrderFilter) => tab === 'all' || (tab === 'offline' ? order.source === 'offline' : order.shippingMethod === tab);
@@ -1835,46 +2672,61 @@ function OrdersTab() {
       (!toDate || istDay(order.createdAt) <= toDate),
   );
   const cancelledCount = orders?.filter((order) => order.status === 'cancelled').length ?? 0;
+  const abandonedCount = abandoned?.length ?? 0;
+  const matchesAbandoned = (a: AbandonedCheckout) =>
+    !query || [a.orderNumber, a.customerName, a.phone, a.email, a.city, ...a.items.map((item) => item.name)].some((value) => value?.toLowerCase().includes(query));
+  // Abandoned checkouts sit in the list in their number order, so 19920 -> 19921 (abandoned) -> 19922 reads naturally.
+  const visibleAbandoned = (abandoned ?? []).filter(
+    (a) =>
+      filter === 'all' &&
+      (statusFilter === 'all' || statusFilter === 'abandoned') &&
+      (paymentFilter === 'all' || paymentFilter === 'pending') &&
+      matchesAbandoned(a) &&
+      (!fromDate || istDay(a.createdAt) >= fromDate) &&
+      (!toDate || istDay(a.createdAt) <= toDate),
+  );
+  const listRows = [
+    ...(visibleOrders ?? []).map((order) => ({ kind: 'order' as const, order, number: Number(order.orderNumber) || 0, at: new Date(order.createdAt).getTime() })),
+    ...visibleAbandoned.map((checkout) => ({ kind: 'abandoned' as const, checkout, number: Number(checkout.orderNumber) || 0, at: new Date(checkout.createdAt).getTime() })),
+  ].sort((a, b) => b.number - a.number || b.at - a.at);
   const anyFilter = Boolean(query || statusFilter !== 'all' || paymentFilter !== 'all' || fromDate || toDate);
   const clearFilters = () => { setSearch(''); setStatusFilter('all'); setPaymentFilter('all'); setFromDate(''); setToDate(''); };
   const filterLabel = ORDER_FILTER_TABS.find((tab) => tab.id === filter)?.label ?? 'Orders';
 
   return (
-    <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-8">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-8 sm:py-10">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="serif text-2xl text-[#67232d]">Orders</h2>
         <div className="flex flex-wrap items-center gap-2">
         {can('orders.edit') ? <button
           type="button"
           onClick={() => setAdding(true)}
-          className="flex items-center gap-2 rounded-full bg-[#67232d] px-4 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5]"
+          className="flex items-center gap-2 rounded-full bg-[#67232d] px-3 py-2 text-[11px] font-semibold uppercase tracking-[.08em] sm:px-4 sm:text-xs sm:tracking-[.1em] text-[#f9e7c5]"
           data-testid="button-add-offline-order"
         >
           <Plus size={14} /> Add offline order
         </button> : null}
-        {can('export') ? <button
-          type="button"
-          onClick={() => visibleOrders?.length && exportOrdersToExcel(visibleOrders)}
-          disabled={!visibleOrders?.length}
-          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-60"
-          data-testid="button-export-orders-excel"
-        >
-          Export {visibleOrders?.length ?? 0} {anyFilter || filter !== 'all' ? 'filtered ' : ''}to Excel <ExternalLink size={14} />
-        </button> : null}
         {can('export', 'orders.ship') ? <button
           type="button"
-          onClick={() => visibleOrders?.length && exportTrackingToExcel(visibleOrders)}
-          disabled={!visibleOrders?.length}
-          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-60"
-          data-testid="button-export-tracking-excel"
+          onClick={() => setExporting('orders')}
+          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-3 py-2 text-[11px] font-semibold uppercase tracking-[.08em] sm:px-4 sm:text-xs sm:tracking-[.1em] text-[#67232d]"
+          data-testid="button-open-export"
         >
-          Tracking sheet <ExternalLink size={14} />
+          Export to Excel <ExternalLink size={14} />
+        </button> : null}
+        {can('export') ? <button
+          type="button"
+          onClick={() => setExporting('state')}
+          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-3 py-2 text-[11px] font-semibold uppercase tracking-[.08em] sm:px-4 sm:text-xs sm:tracking-[.1em] text-[#67232d]"
+          data-testid="button-open-state-export"
+        >
+          State wise excel <ExternalLink size={14} />
         </button> : null}
         {can('payments') ? <button
           type="button"
           onClick={() => void checkPayments(false)}
           disabled={reconcile.busy}
-          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-60"
+          className="flex items-center gap-2 rounded-full border border-[#decdb9] px-3 py-2 text-[11px] font-semibold uppercase tracking-[.08em] sm:px-4 sm:text-xs sm:tracking-[.1em] text-[#67232d] disabled:opacity-60"
           data-testid="button-check-payments"
         >
           {reconcile.busy ? 'Checking…' : 'Check payments'} <Check size={14} />
@@ -1918,20 +2770,21 @@ function OrdersTab() {
         })}
       </div>
 
-      <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto]" data-testid="bar-order-filters">
+      <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto]" data-testid="bar-order-filters">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search order no., bill no., name, phone, tracking, item…"
-          className="rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-xs outline-none focus:border-[#c9a15a] sm:col-span-2 lg:col-span-1"
+          className="col-span-2 min-w-0 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-base outline-none focus:border-[#c9a15a] sm:text-xs lg:col-span-1"
           data-testid="input-order-search"
         />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-xs capitalize outline-none" aria-label="Order status" data-testid="select-filter-status">
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="min-w-0 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-base capitalize outline-none sm:text-xs" aria-label="Order status" data-testid="select-filter-status">
           <option value="all">All statuses</option>
           {ORDER_STATUSES.map((status) => <option key={status} value={status}>{status}{status === 'cancelled' ? ` (${cancelledCount})` : ''}</option>)}
+          <option value="abandoned">abandoned ({abandonedCount})</option>
         </select>
-        <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} className="rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-xs outline-none" aria-label="Payment status" data-testid="select-filter-payment">
+        <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} className="min-w-0 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-base outline-none sm:text-xs" aria-label="Payment status" data-testid="select-filter-payment">
           <option value="all">Any payment</option>
           <option value="paid">Paid</option>
           <option value="pending">Payment pending</option>
@@ -1939,16 +2792,21 @@ function OrdersTab() {
           <option value="refunded">Refunded</option>
           <option value="partially_refunded">Partly refunded</option>
         </select>
-        <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => setFromDate(e.target.value)} className="rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-xs outline-none" aria-label="From date" data-testid="input-filter-from" />
-        <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => setToDate(e.target.value)} className="rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-xs outline-none" aria-label="To date" data-testid="input-filter-to" />
-        <button type="button" onClick={clearFilters} disabled={!anyFilter} className="rounded-lg border border-[#decdb9] px-3 py-2 text-xs font-semibold text-[#67232d] disabled:opacity-40" data-testid="button-clear-filters">Clear</button>
+        <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => setFromDate(e.target.value)} className="min-w-0 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-base outline-none sm:text-xs" aria-label="From date" data-testid="input-filter-from" />
+        <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => setToDate(e.target.value)} className="min-w-0 rounded-lg border border-[#decdb9] bg-white px-3 py-2 text-base outline-none sm:text-xs" aria-label="To date" data-testid="input-filter-to" />
+        <button type="button" onClick={clearFilters} disabled={!anyFilter} className="col-span-2 rounded-lg border border-[#decdb9] px-3 py-2 text-xs font-semibold text-[#67232d] disabled:opacity-40 lg:col-span-1" data-testid="button-clear-filters">Clear</button>
       </div>
 
       <div className="mt-6 space-y-3">
         {isLoading ? <p className="text-sm text-[#9a7564]">Loading…</p> : null}
-        {visibleOrders?.length === 0 ? <p className="text-sm text-[#9a7564]">{anyFilter ? 'No orders match these filters.' : filter === 'all' ? 'No orders yet.' : `No ${filterLabel} orders yet.`}</p> : null}
-        {visibleOrders?.map((order) => <OrderSummaryRow key={order.id} order={order} onOpen={() => setSelectedId(order.id)} />)}
+        {listRows.length === 0 && visibleOrders ? <p className="text-sm text-[#9a7564]">{anyFilter ? 'No orders match these filters.' : filter === 'all' ? 'No orders yet.' : `No ${filterLabel} orders yet.`}</p> : null}
+        {listRows.map((row) =>
+          row.kind === 'order'
+            ? <OrderSummaryRow key={row.order.id} order={row.order} onOpen={() => setSelectedId(row.order.id)} />
+            : <AbandonedRow key={row.checkout.id} checkout={row.checkout} onOpen={() => setOpenAbandoned(row.checkout)} />,
+        )}
       </div>
+      {openAbandoned ? <AbandonedModal checkout={openAbandoned} onClose={() => setOpenAbandoned(null)} /> : null}
       {selectedOrder && !editingOrder ? (
         <OrderDetailModal order={selectedOrder} onClose={() => setSelectedId(null)} onEdit={can('orders.edit') && canEditOrder(selectedOrder) ? () => setEditingOrder(selectedOrder) : undefined} />
       ) : null}
@@ -1956,6 +2814,14 @@ function OrdersTab() {
         <ManualOrderModal
           onClose={() => setAdding(false)}
           onCreated={(order) => { setAdding(false); setFilter('offline'); setSelectedId(order.id); }}
+        />
+      ) : null}
+      {exporting && orders ? (
+        <ExportDialog
+          orders={orders}
+          initial={{ from: fromDate, to: toDate, status: statusFilter, payment: paymentFilter, delivery: filter === 'shiprocket' || filter === 'india_post' ? filter : 'all', source: filter === 'offline' ? 'offline' : 'all' }}
+          onClose={() => setExporting(false)}
+          stateWise={exporting === 'state'}
         />
       ) : null}
       {editingOrder ? (
@@ -1971,41 +2837,161 @@ function OrdersTab() {
 
 type RateTierDraft = { weightGrams: number; price: number };
 
+// The WhatsApp messages a number can be set up to receive. `key` is what the server stores.
+const ALERT_OPTIONS = [
+  { key: 'new_order', label: 'New order details', template: 'gc_order_details_v2', hint: 'When an order is placed: order no., courier, customer, address and every item (product, grind, size, quantity).' },
+  { key: 'packing_list', label: 'Packing list (products only)', template: 'gc_packing_list_v1', hint: 'When an order is placed: order no., courier and every item (product, grind, size, quantity). No customer name, address or prices.' },
+  { key: 'order_shipped', label: 'Order shipped', template: 'gc_admin_order_shipped_v1', hint: 'When an order is marked shipped, with its tracking number.' },
+  { key: 'order_cancelled', label: 'Order cancelled', template: 'gc_admin_order_cancelled_v1', hint: 'When an order is cancelled.' },
+] as const;
+
+function AlertChips({ alerts }: { alerts: string[] }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="alert-chips">
+      {alerts.length === 0 ? <span className="text-[10px] text-[#b83a36]">No alerts selected</span> : null}
+      {ALERT_OPTIONS.filter((option) => alerts.includes(option.key)).map((option) => (
+        <span key={option.key} className="rounded-full bg-[#67232d]/10 px-2.5 py-1 text-[10px] font-semibold text-[#67232d]" title={option.hint}>
+          {option.label} <span className="mono font-normal text-[#9a7564]">· {option.template}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function AlertPicker({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+  const toggle = (key: string) => onChange(value.includes(key) ? value.filter((k) => k !== key) : [...value, key]);
+  return (
+    <div className="space-y-2">
+      {ALERT_OPTIONS.map((option) => (
+        <label key={option.key} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors ${value.includes(option.key) ? 'border-[#67232d] bg-[#67232d]/5' : 'border-[#decdb9] hover:border-[#c9a15a]'}`}>
+          <input type="checkbox" checked={value.includes(option.key)} onChange={() => toggle(option.key)} className="mt-1" data-testid={`checkbox-alert-${option.key}`} />
+          <span>
+            <span className="block text-sm font-semibold text-[#67232d]">{option.label} <span className="mono text-[10px] font-normal text-[#9a7564]">{option.template}</span></span>
+            <span className="mt-0.5 block text-xs text-[#775e53]">{option.hint}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+// WhatsApp numbers that get order alerts - and exactly which messages each one gets.
+function AlertRecipientsCard() {
+  const queryClient = useQueryClient();
+  const { data: recipients, isLoading } = useAdminListPackingRecipients();
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [alerts, setAlerts] = useState<string[]>(['new_order']);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editAlerts, setEditAlerts] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: getAdminListPackingRecipientsQueryKey() });
+  const describe = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
+
+  const addRecipient = useAdminCreatePackingRecipient({
+    mutation: {
+      onSuccess: () => { refresh(); setName(''); setPhone(''); setAlerts(['new_order']); setError(null); },
+      onError: (err) => setError(describe(err)),
+    },
+  });
+  const updateRecipient = useAdminUpdatePackingRecipient({
+    mutation: {
+      onSuccess: () => { refresh(); setEditingId(null); setError(null); },
+      onError: (err) => setError(describe(err)),
+    },
+  });
+  const removeRecipient = useAdminDeletePackingRecipient({ mutation: { onSuccess: () => refresh() } });
+
+  const handleAdd = () => {
+    if (!name.trim() || !phone.trim()) { setError('Enter a name and a WhatsApp number.'); return; }
+    if (alerts.length === 0) { setError('Pick at least one message this number should receive.'); return; }
+    addRecipient.mutate({ data: { name: name.trim(), phone: phone.trim(), alerts } });
+  };
+
+  return (
+    <div className="mt-6 rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8" data-testid="card-alert-recipients">
+      <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">WhatsApp alerts</p>
+      <p className="mt-2 text-xs text-[#9a7564]">Add the numbers that should get WhatsApp messages about orders, and choose exactly which messages each number receives. You can change a number's messages at any time.</p>
+
+      <div className="mt-4 space-y-2">
+        {isLoading ? <p className="text-xs text-[#9a7564]">Loading…</p> : null}
+        {recipients?.map((recipient) => (
+          <div key={recipient.id} className="rounded-lg border border-[#decdb9] bg-[#fdf8f1] px-3 py-3" data-testid={`row-alert-recipient-${recipient.phone}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm text-[#67232d]">{recipient.name}{recipient.fromServerSettings ? <span className="ml-2 rounded-full bg-[#decdb9] px-2 py-0.5 text-[9px] font-semibold uppercase text-[#775e53]" title="This number is also in your server settings. The messages you choose here are the ones it gets.">Server number</span> : null}</p>
+                <p className="mono text-xs text-[#9a7564]">{recipient.phone}</p>
+              </div>
+              {true ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button type="button" onClick={() => { setEditingId(editingId === recipient.id ? null : recipient.id); setEditAlerts([...recipient.alerts]); setError(null); }} className="rounded-full px-3 py-1 text-xs font-semibold text-[#67232d] hover:bg-[#f1e5d8]" data-testid={`button-edit-alerts-${recipient.id}`}>
+                    {editingId === recipient.id ? 'Cancel' : 'Change messages'}
+                  </button>
+                  {!recipient.id.startsWith('server-') ? (
+                    <button type="button" onClick={() => removeRecipient.mutate({ id: recipient.id })} className="grid size-9 place-items-center rounded-full text-[#b83a36] hover:bg-[#f1e5d8] sm:size-7" aria-label={recipient.fromServerSettings ? 'Reset to the server setting' : 'Remove number'} title={recipient.fromServerSettings ? 'Reset to the messages from the server setting' : 'Remove number'} data-testid={`button-remove-packing-recipient-${recipient.id}`}>
+                      <Trash2 size={14} />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {editingId === recipient.id ? (
+              <div className="mt-3">
+                <AlertPicker value={editAlerts} onChange={setEditAlerts} />
+                <button type="button" disabled={updateRecipient.isPending} onClick={() => updateRecipient.mutate({ id: recipient.id, data: { alerts: editAlerts } })} className="mt-3 rounded-full bg-[#67232d] px-5 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-60" data-testid={`button-save-alerts-${recipient.id}`}>
+                  {updateRecipient.isPending ? 'Saving…' : editAlerts.length === 0 ? 'Save (pause this number)' : 'Save'}
+                </button>
+                {editAlerts.length === 0 ? <p className="mt-2 text-[11px] text-[#b83a36]">No messages selected - this number will not receive any alerts.</p> : null}
+              </div>
+            ) : (
+              <AlertChips alerts={recipient.alerts} />
+            )}
+          </div>
+        ))}
+        {!isLoading && recipients?.length === 0 ? <p className="py-4 text-center text-xs text-[#9a7564]">No one added yet.</p> : null}
+      </div>
+
+      <div className="mt-6 border-t border-[#decdb9] pt-5">
+        <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Add a number</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Name</span>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-packer-name" />
+          </label>
+          <label className="block">
+            <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">WhatsApp number</span>
+            <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9XXXXXXXXX" className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-packer-phone" />
+          </label>
+        </div>
+        <p className="mono mt-4 text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Messages this number should receive</p>
+        <div className="mt-2"><AlertPicker value={alerts} onChange={setAlerts} /></div>
+        {error ? <p className="mt-3 text-xs text-[#b83a36]" data-testid="text-alert-error">{error}</p> : null}
+        <button type="button" onClick={handleAdd} disabled={addRecipient.isPending} className="mt-4 flex items-center gap-1 rounded-full bg-[#b83a36] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#fdf8f1] disabled:opacity-60" data-testid="button-add-packing-recipient">
+          <Plus size={14} /> Add number
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SettingsTab() {
   const can = useCan();
   const { data: settings, isLoading } = useAdminGetSettings();
   const queryClient = useQueryClient();
   const [rateTable, setRateTable] = useState<RateTierDraft[]>([]);
   const [freeDeliveryThreshold, setFreeDeliveryThreshold] = useState(0);
+  const [chicoryPricePerKg, setChicoryPricePerKg] = useState(90);
+  const [shiprocketEnabled, setShiprocketEnabled] = useState(false);
+  const [chicoryJustSaved, setChicoryJustSaved] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [packerName, setPackerName] = useState('');
-  const [packerPhone, setPackerPhone] = useState('');
-
-  const { data: packingRecipients, isLoading: packingRecipientsLoading } = useAdminListPackingRecipients();
-  const addPackingRecipient = useAdminCreatePackingRecipient({
-    mutation: {
-      onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: getAdminListPackingRecipientsQueryKey() });
-        setPackerName('');
-        setPackerPhone('');
-      },
-    },
-  });
-  const removePackingRecipient = useAdminDeletePackingRecipient({
-    mutation: {
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: getAdminListPackingRecipientsQueryKey() }),
-    },
-  });
-
-  const handleAddPacker = () => {
-    if (!packerName.trim() || !packerPhone.trim()) return;
-    addPackingRecipient.mutate({ data: { name: packerName.trim(), phone: packerPhone.trim() } });
-  };
-
+  const [rateCardOpen, setRateCardOpen] = useState(false);
   useEffect(() => {
     if (settings) {
       setRateTable(settings.indiaPostRateTable.slice().sort((a, b) => a.weightGrams - b.weightGrams));
       setFreeDeliveryThreshold(settings.freeDeliveryThreshold);
+      setChicoryPricePerKg(settings.chicoryPricePerKg);
+      setShiprocketEnabled(settings.shiprocketEnabled);
     }
   }, [settings]);
 
@@ -2030,17 +3016,32 @@ function SettingsTab() {
 
   const removeTier = (index: number) => setRateTable((current) => current.filter((_, i) => i !== index));
 
+  // The chicory price has its own Save, so it can't be left unsaved by missing the main button further up.
+  // It saves only the chicory price - everything else is sent exactly as it is stored.
+  const chicoryStored = settings?.chicoryPricePerKg;
+  const chicoryDirty = chicoryStored !== undefined && chicoryPricePerKg !== chicoryStored;
+  const chicoryValid = Number.isFinite(chicoryPricePerKg) && chicoryPricePerKg >= 1;
+  const saveChicory = () => {
+    if (!settings || !chicoryValid) return;
+    updateSettings.mutate(
+      { data: { indiaPostRateTable: settings.indiaPostRateTable, freeDeliveryThreshold: settings.freeDeliveryThreshold, chicoryPricePerKg: Math.round(chicoryPricePerKg), shiprocketEnabled: settings.shiprocketEnabled } },
+      { onSuccess: () => { setChicoryJustSaved(true); window.setTimeout(() => setChicoryJustSaved(false), 4000); } },
+    );
+  };
+
   const handleSave = () => {
     updateSettings.mutate({
       data: {
         indiaPostRateTable: rateTable.slice().sort((a, b) => a.weightGrams - b.weightGrams),
         freeDeliveryThreshold,
+        chicoryPricePerKg,
+        shiprocketEnabled,
       },
     });
   };
 
   if (isLoading) {
-    return <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-8"><p className="text-sm text-[#9a7564]">Loading…</p></div>;
+    return <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-8 sm:py-10"><p className="text-sm text-[#9a7564]">Loading…</p></div>;
   }
 
   return (
@@ -2053,12 +3054,26 @@ function SettingsTab() {
           <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Free delivery threshold (₹)</span>
           <input type="number" min={0} value={freeDeliveryThreshold} onChange={(e) => setFreeDeliveryThreshold(Number(e.target.value))} className="mt-2 w-full max-w-[220px] border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-free-delivery-threshold" />
         </label>
-        <p className="mt-2 text-xs text-[#9a7564]">Orders at or above this subtotal ship free, on either method. Shiprocket's per-order fee below this is a flat estimate; India Post uses the rate card below.</p>
+        <p className="mt-2 text-xs text-[#9a7564]">Orders at or above this subtotal ship free. Below it, India Post's live rate (or the rate card below) is charged.</p>
       </div>
 
       <div className="mt-6 rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8">
-        <div className="flex items-center justify-between">
-          <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">India Post rate card</p>
+        <button
+          type="button"
+          onClick={() => setRateCardOpen((o) => !o)}
+          aria-expanded={rateCardOpen}
+          className="flex w-full items-center justify-between gap-3 text-left"
+          data-testid="button-toggle-rate-card"
+        >
+          <span className="flex items-center gap-3">
+            <Menu size={18} className="text-[#67232d]" />
+            <span className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">India Post rate card</span>
+          </span>
+          <span className="text-xs text-[#9a7564]">{rateTable.length} rows · {rateCardOpen ? 'Hide' : 'Show'}</span>
+        </button>
+
+        {rateCardOpen ? <>
+        <div className="mt-4 flex justify-end">
           <button type="button" onClick={addTier} className="flex items-center gap-1 text-xs font-semibold text-[#b83a36]" data-testid="button-add-rate-tier">
             <Plus size={14} /> Add row
           </button>
@@ -2088,7 +3103,7 @@ function SettingsTab() {
                 className="w-full bg-transparent text-sm outline-none"
                 data-testid={`input-rate-tier-price-${index}`}
               />
-              <button type="button" onClick={() => removeTier(index)} className="grid size-7 place-items-center rounded-full text-[#b83a36] hover:bg-[#f1e5d8]" data-testid={`button-remove-rate-tier-${index}`}>
+              <button type="button" onClick={() => removeTier(index)} className="grid size-9 place-items-center sm:size-7 rounded-full text-[#b83a36] hover:bg-[#f1e5d8]" data-testid={`button-remove-rate-tier-${index}`}>
                 <Trash2 size={14} />
               </button>
             </div>
@@ -2107,56 +3122,58 @@ function SettingsTab() {
         >
           {updateSettings.isPending ? 'Saving…' : saved ? 'Saved' : 'Save settings'} <Check size={16} />
         </button>
+        </> : null}
       </div>
-      </> : null}
 
-      {can('packing') ? <div className="mt-6 rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8">
-        <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Packing team WhatsApp alerts</p>
-        <p className="mt-2 text-xs text-[#9a7564]">Everyone added here gets a WhatsApp message with the order number and items whenever a new order comes in — just what's needed to pack it, nothing else.</p>
-
-        <div className="mt-4 space-y-2">
-          {packingRecipientsLoading ? <p className="text-xs text-[#9a7564]">Loading…</p> : null}
-          {packingRecipients?.map((recipient) => (
-            <div key={recipient.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#decdb9] bg-[#fdf8f1] px-3 py-2">
-              <div>
-                <p className="text-sm text-[#67232d]">{recipient.name}</p>
-                <p className="mono text-xs text-[#9a7564]">{recipient.phone}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => removePackingRecipient.mutate({ id: recipient.id })}
-                className="grid size-7 shrink-0 place-items-center rounded-full text-[#b83a36] hover:bg-[#f1e5d8]"
-                data-testid={`button-remove-packing-recipient-${recipient.id}`}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-          {!packingRecipientsLoading && packingRecipients?.length === 0 ? (
-            <p className="py-4 text-center text-xs text-[#9a7564]">No one added yet.</p>
-          ) : null}
-        </div>
-
-        <div className="mt-4 grid grid-cols-[1fr_1fr_auto] items-end gap-3">
-          <label className="block">
-            <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Name</span>
-            <input type="text" value={packerName} onChange={(e) => setPackerName(e.target.value)} className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-packer-name" />
-          </label>
-          <label className="block">
-            <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">WhatsApp number</span>
-            <input type="text" value={packerPhone} onChange={(e) => setPackerPhone(e.target.value)} placeholder="9XXXXXXXXX" className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-packer-phone" />
-          </label>
+      <div className="mt-6 rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8" data-testid="card-shiprocket-switch">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Courier delivery (Shiprocket)</p>
+            <p className="mt-2 text-sm font-semibold text-[#67232d]">{shiprocketEnabled ? 'ON - customers can choose a courier at checkout' : 'OFF - checkout offers India Post only'}</p>
+            <p className="mt-1 text-xs leading-relaxed text-[#9a7564]">When on, checkout shows a courier option. The customer picks a courier from a list priced for their parcel's weight and size, and pays the full shipping. Orders are then booked from the order screen with the courier they picked.</p>
+          </div>
           <button
             type="button"
-            onClick={handleAddPacker}
-            disabled={addPackingRecipient.isPending}
-            className="flex items-center gap-1 rounded-full bg-[#b83a36] px-4 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#fdf8f1] disabled:opacity-60"
-            data-testid="button-add-packing-recipient"
+            role="switch"
+            aria-checked={shiprocketEnabled}
+            disabled={updateSettings.isPending}
+            onClick={() => {
+              const next = !shiprocketEnabled;
+              setShiprocketEnabled(next);
+              updateSettings.mutate({ data: { indiaPostRateTable: rateTable.slice().sort((a, b) => a.weightGrams - b.weightGrams), freeDeliveryThreshold, chicoryPricePerKg, shiprocketEnabled: next } });
+            }}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-60 ${shiprocketEnabled ? 'bg-[#3f8f5f]' : 'bg-[#decdb9]'}`}
+            data-testid="switch-shiprocket"
           >
-            <Plus size={14} /> Add
+            <span className={`absolute top-1 size-6 rounded-full bg-white shadow transition-all ${shiprocketEnabled ? 'left-7' : 'left-1'}`} />
           </button>
         </div>
-      </div> : null}
+      </div>
+
+      <div className="mt-6 rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8" data-testid="card-custom-roast-pricing">
+        <label className="block">
+          <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Chicory price per kg (₹) - custom roast</span>
+          <input type="number" min={1} value={chicoryPricePerKg} onChange={(e) => { setChicoryPricePerKg(Number(e.target.value)); setChicoryJustSaved(false); }} className="mt-2 w-full max-w-[220px] border-b border-[#decdb9] bg-transparent py-2 text-sm outline-none" data-testid="input-chicory-price" />
+        </label>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={saveChicory}
+            disabled={!chicoryDirty || !chicoryValid || updateSettings.isPending}
+            className="flex items-center gap-2 rounded-full bg-[#b83a36] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.12em] text-[#fdf8f1] disabled:opacity-50"
+            data-testid="button-save-chicory"
+          >
+            {updateSettings.isPending ? 'Saving…' : 'Save chicory price'} <Check size={14} />
+          </button>
+          {chicoryDirty ? <span className="text-xs font-semibold text-[#b83a36]" data-testid="text-chicory-unsaved">Not saved yet - customers still see ₹{chicoryStored}/kg</span> : null}
+          {chicoryJustSaved && !chicoryDirty ? <span className="text-xs font-semibold text-[#2f6b46]" data-testid="text-chicory-saved">Saved. The custom roast now uses ₹{chicoryStored}/kg - customers see it within about 10 seconds.</span> : null}
+        </div>
+        <p className="mt-2 text-xs text-[#9a7564]">The coffees in the custom roast builder follow the prices of their products (Arabica AA, Robusta AA, Pure-PB, Pure-A, Mysore Nuggets) automatically - change a product's price and the custom roast follows. Chicory isn't a product, so its price is set here.</p>
+      </div>
+
+      </> : null}
+
+      {can('packing') ? <AlertRecipientsCard /> : null}
     </div>
   );
 }
@@ -2259,7 +3276,7 @@ function AnalyticsTab() {
   });
 
   return (
-    <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-8">
+    <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-8 sm:py-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="serif text-2xl text-[#67232d]">Analytics</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -2324,7 +3341,7 @@ function AnalyticsTab() {
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <KpiCard label="Orders" value={stats.kpis.totalOrders.value} deltaPct={stats.kpis.totalOrders.deltaPct} format={(v) => v.toLocaleString('en-IN')} />
             <KpiCard label="Revenue" value={stats.kpis.totalRevenue.value} deltaPct={stats.kpis.totalRevenue.deltaPct} format={formatPrice} />
-            <KpiCard label="Avg order value" value={stats.kpis.avgOrderValue.value} deltaPct={stats.kpis.avgOrderValue.deltaPct} format={formatPrice} />
+            <KpiCard label="Avg order value" value={stats.kpis.avgOrderValue.value} deltaPct={stats.kpis.avgOrderValue.deltaPct} format={(v) => formatPrice(Math.round(v))} />
             <KpiCard label="Units sold" value={stats.kpis.totalUnitsSold.value} deltaPct={stats.kpis.totalUnitsSold.deltaPct} format={(v) => v.toLocaleString('en-IN')} />
           </div>
 
@@ -2364,11 +3381,11 @@ function AnalyticsTab() {
               {stats.topProducts.length === 0 ? (
                 <p className="text-sm text-[#9a7564]">No product sales in this range.</p>
               ) : (
-                <ResponsiveContainer width="100%" height={Math.max(220, stats.topProducts.length * 34)}>
+                <ResponsiveContainer width="100%" height={Math.max(220, stats.topProducts.length * 38)}>
                   <BarChart data={stats.topProducts} layout="vertical" margin={{ left: 24 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#decdb9" />
                     <XAxis type="number" tick={{ fontSize: 11, fill: '#775e53' }} tickFormatter={(v) => (productMetric === 'revenue' ? formatPrice(v) : String(v))} />
-                    <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11, fill: '#775e53' }} />
+                    <YAxis type="category" dataKey="name" width={118} interval={0} tick={{ fontSize: 11, fill: '#775e53' }} tickFormatter={(v: string) => (v.length > 20 ? `${v.slice(0, 19)}…` : v)} />
                     <Tooltip formatter={(value: number) => (productMetric === 'revenue' ? formatPrice(value) : value)} />
                     <Bar dataKey={productMetric} fill="#67232d" radius={[0, 4, 4, 0]} />
                   </BarChart>
@@ -2420,7 +3437,7 @@ function AnalyticsTab() {
                   <BarChart data={stats.topCities} layout="vertical" margin={{ left: 16 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#decdb9" />
                     <XAxis type="number" tick={{ fontSize: 11, fill: '#775e53' }} tickFormatter={(v) => formatPrice(v)} />
-                    <YAxis type="category" dataKey="city" width={90} tick={{ fontSize: 11, fill: '#775e53' }} />
+                    <YAxis type="category" dataKey="city" width={90} interval={0} tick={{ fontSize: 11, fill: '#775e53' }} tickFormatter={(v: string) => (v.length > 13 ? `${v.slice(0, 12)}…` : v)} />
                     <Tooltip formatter={(value: number) => formatPrice(value)} />
                     <Bar dataKey="revenue" fill="#c9a15a" radius={[0, 4, 4, 0]} />
                   </BarChart>
@@ -2479,13 +3496,36 @@ function AnalyticsTab() {
   );
 }
 
-type TeamUser = { id: string; email: string; name: string | null; phone: string | null; role: string; active: boolean; createdAt: string };
+type TeamUser = { id: string; email: string; name: string | null; phone: string | null; role: string; permissions: string[]; customPermissions: boolean; active: boolean; createdAt: string };
+type PermissionCatalog = { permissions: { key: string; label: string; hint: string; group: string }[]; roleDefaults: Record<string, string[]> };
+
+// One tick box per thing in the admin panel, grouped by section.
+function AccessBoxes({ catalog, value, onChange, disabled }: { catalog: PermissionCatalog; value: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
+  const groups = [...new Set(catalog.permissions.map((p) => p.group))];
+  const toggle = (key: string) => onChange(value.includes(key) ? value.filter((k) => k !== key) : [...value, key]);
+  return (
+    <div className="grid gap-3 sm:grid-cols-2" data-testid="access-boxes">
+      {groups.map((group) => (
+        <div key={group} className="rounded-xl border border-[#efe6d8] bg-[#fdf8f1] p-3">
+          <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">{group}</p>
+          {catalog.permissions.filter((p) => p.group === group).map((p) => (
+            <label key={p.key} className={`mt-2 flex items-start gap-2 text-xs ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+              <input type="checkbox" className="mt-0.5" checked={value.includes(p.key)} disabled={disabled} onChange={() => toggle(p.key)} data-testid={`perm-${p.key}`} />
+              <span><span className="font-semibold text-[#67232d]">{p.label}</span><span className="block text-[10px] text-[#9a7564]">{p.hint}</span></span>
+            </label>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type AuditRow = { id: string; adminEmail: string; role: string; action: string; target: string | null; detail: string | null; createdAt: string };
 
 const ROLE_OPTIONS = [
   { id: 'superadmin', label: 'Superadmin', hint: 'Everything, including managing the team' },
   { id: 'finance', label: 'Finance', hint: 'Orders (view/edit), invoices, payments, analytics, Excel export' },
-  { id: 'logistics', label: 'Logistics', hint: 'View orders and WhatsApp chats only' },
+  { id: 'logistics', label: 'Logistics', hint: 'Orders and WhatsApp pages, with full access there (edit, shipping, invoices, payments, exports, chats, bulk messages, templates). Nothing else.' },
 ];
 
 async function teamFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -2499,7 +3539,11 @@ function TeamTab({ myEmail }: { myEmail: string }) {
   const queryClient = useQueryClient();
   const { data: users, isLoading } = useQuery({ queryKey: ['admin-team'], queryFn: () => teamFetch<TeamUser[]>('/users') });
   const { data: audit } = useQuery({ queryKey: ['admin-audit'], queryFn: () => teamFetch<AuditRow[]>('/audit-log') });
+  const { data: catalog } = useQuery({ queryKey: ['admin-team-permissions'], queryFn: () => teamFetch<PermissionCatalog>('/users/permissions') });
   const [form, setForm] = useState({ name: '', email: '', phone: '', role: 'finance', password: '' });
+  const [formPerms, setFormPerms] = useState<string[] | null>(null); // null = follow the role's defaults
+  const [accessFor, setAccessFor] = useState<string | null>(null);
+  const [draftPerms, setDraftPerms] = useState<string[]>([]);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [resetFor, setResetFor] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
@@ -2524,8 +3568,11 @@ function TeamTab({ myEmail }: { myEmail: string }) {
   const addUser = (event: React.FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await teamFetch('/users', { method: 'POST', body: JSON.stringify({ ...form, phone: form.phone.trim() || null }) });
+      const defaults = catalog?.roleDefaults[form.role] ?? [];
+      const custom = form.role !== 'superadmin' && formPerms !== null && (formPerms.length !== defaults.length || formPerms.some((p) => !defaults.includes(p)));
+      await teamFetch('/users', { method: 'POST', body: JSON.stringify({ ...form, phone: form.phone.trim() || null, ...(custom ? { permissions: formPerms } : {}) }) });
       setForm({ name: '', email: '', phone: '', role: 'finance', password: '' });
+      setFormPerms(null);
     }, 'Login created. Share the email and password with them privately.');
   };
 
@@ -2538,7 +3585,7 @@ function TeamTab({ myEmail }: { myEmail: string }) {
   return (
     <div className="mx-auto max-w-[900px] px-5 py-10 sm:px-8" data-testid="tab-team-content">
       <h2 className="serif text-2xl text-[#67232d]">Team & access</h2>
-      <p className="mt-1 text-xs text-[#9a7564]">Each person gets their own login. What they can see and do depends on their role.</p>
+      <p className="mt-1 text-xs text-[#9a7564]">Each person gets their own login. Pick a role as a starting point, then tick exactly which parts of the admin panel they can use.</p>
 
       {message ? <p className={`mt-4 rounded-lg px-4 py-2 text-xs ${message.ok ? 'bg-[#3f8f5f]/10 text-[#2f6b46]' : 'bg-[#b83a36]/10 text-[#b83a36]'}`} data-testid="text-team-message">{message.text}</p> : null}
 
@@ -2564,6 +3611,11 @@ function TeamTab({ myEmail }: { myEmail: string }) {
                   >
                     {ROLE_OPTIONS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
                   </select>
+                  {user.role !== 'superadmin' && !isMe ? (
+                    <button type="button" onClick={() => { setAccessFor(accessFor === user.id ? null : user.id); setDraftPerms(user.permissions); }} className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#67232d] hover:border-[#c9a15a]" data-testid={`button-access-${user.email}`}>
+                      Access{user.customPermissions ? ' · custom' : ''}
+                    </button>
+                  ) : null}
                   <button type="button" onClick={() => { setResetFor(resetFor === user.id ? null : user.id); setNewPassword(''); }} className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#67232d] hover:border-[#c9a15a]">Reset password</button>
                   {!isMe ? (
                     <button type="button" disabled={busy} onClick={() => void patch(user.id, { active: !user.active }, user.active ? `${user.email} can no longer log in.` : `${user.email} can log in again.`)} className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#b83a36] hover:border-[#b83a36] disabled:opacity-60">
@@ -2572,6 +3624,18 @@ function TeamTab({ myEmail }: { myEmail: string }) {
                   ) : null}
                 </div>
               </div>
+              {accessFor === user.id && catalog ? (
+                <div className="mt-3 border-t border-[#efe6d8] pt-3">
+                  <p className="text-xs text-[#775e53]">Tick everything {user.name ?? user.email} should be able to open and do. {user.customPermissions ? 'Their access is set by hand.' : `Right now they get the ${user.role} defaults.`}</p>
+                  <div className="mt-3"><AccessBoxes catalog={catalog} value={draftPerms} onChange={setDraftPerms} disabled={busy} /></div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" disabled={busy || draftPerms.length === 0} onClick={() => void patch(user.id, { permissions: draftPerms }, `Access updated for ${user.email}.`).then(() => setAccessFor(null))} className="rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-save-access">Save access</button>
+                    {user.customPermissions ? <button type="button" disabled={busy} onClick={() => void patch(user.id, { permissions: null }, `${user.email} is back on the ${user.role} defaults.`).then(() => setAccessFor(null))} className="rounded-full border border-[#decdb9] px-5 py-2.5 text-xs font-semibold text-[#67232d]">Use {user.role} defaults</button> : null}
+                    <button type="button" onClick={() => setDraftPerms(catalog.roleDefaults[user.role] ?? [])} className="px-2 text-xs font-semibold text-[#775e53] underline">Fill with {user.role} defaults</button>
+                  </div>
+                  <p className="mt-2 text-[10px] text-[#9a7564]">They see the new access the next time the page loads.</p>
+                </div>
+              ) : null}
               {resetFor === user.id ? (
                 <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void patch(user.id, { password: newPassword }, `Password changed for ${user.email}. Share it privately.`).then(() => setResetFor(null)); }}>
                   <label className="block flex-1"><span className={label}>New password (min 8 characters)</span><input type="text" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={8} required className={field} /></label>
@@ -2594,15 +3658,21 @@ function TeamTab({ myEmail }: { myEmail: string }) {
             <span className="text-xs text-[#775e53]">Role *</span>
             <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
               {ROLE_OPTIONS.map((r) => (
-                <button key={r.id} type="button" onClick={() => setForm({ ...form, role: r.id })} className={`rounded-xl border px-3 py-3 text-left transition-colors ${form.role === r.id ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`} data-testid={`button-role-${r.id}`}>
+                <button key={r.id} type="button" onClick={() => { setForm({ ...form, role: r.id }); setFormPerms(null); }} className={`rounded-xl border px-3 py-3 text-left transition-colors ${form.role === r.id ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`} data-testid={`button-role-${r.id}`}>
                   <span className="block text-xs font-semibold">{r.label}</span>
                   <span className={`mt-0.5 block text-[10px] ${form.role === r.id ? 'text-[#d9bfa9]' : 'text-[#9a7564]'}`}>{r.hint}</span>
                 </button>
               ))}
             </div>
           </div>
+          {catalog && form.role !== 'superadmin' ? (
+            <div className="sm:col-span-2">
+              <span className="text-xs text-[#775e53]">What they can access - starts from the {form.role} role; tick or untick to change it</span>
+              <div className="mt-1.5"><AccessBoxes catalog={catalog} value={formPerms ?? catalog.roleDefaults[form.role] ?? []} onChange={setFormPerms} /></div>
+            </div>
+          ) : form.role === 'superadmin' ? <p className="text-xs text-[#9a7564] sm:col-span-2">Superadmins always have access to everything.</p> : null}
         </div>
-        <button type="submit" disabled={busy} className="mt-4 flex items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-add-user">Create login <Plus size={14} /></button>
+        <button type="submit" disabled={busy || (formPerms !== null && formPerms.length === 0)} className="mt-4 flex items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-add-user">Create login <Plus size={14} /></button>
       </form>
 
       <div className="mt-8 rounded-[1.5rem] border border-[#decdb9] bg-white p-6" data-testid="card-audit-log">

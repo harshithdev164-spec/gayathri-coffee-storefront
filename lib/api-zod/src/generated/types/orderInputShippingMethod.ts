@@ -10,6 +10,6 @@ export type OrderInputShippingMethod = typeof OrderInputShippingMethod[keyof typ
 
 
 export const OrderInputShippingMethod = {
-  shiprocket: 'shiprocket',
   india_post: 'india_post',
+  shiprocket: 'shiprocket',
 } as const;

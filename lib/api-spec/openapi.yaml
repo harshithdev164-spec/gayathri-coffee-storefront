@@ -294,6 +294,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ok"
+  /custom-roast-prices:
+    get:
+      operationId: getCustomRoastPrices
+      tags: [products]
+      summary: Per-kg prices behind the custom roast builder
+      description: Worked out live from the product prices set in the admin, so the custom roast follows them
+      responses:
+        "200":
+          description: Prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomRoastPrices"
   /shipping-settings:
     get:
       operationId: getShippingSettings
@@ -331,12 +344,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IndiaPostRateQuote"
-  /shipping/shiprocket-rate:
+  /shipping/shiprocket-couriers:
     get:
-      operationId: getShiprocketRate
+      operationId: getShiprocketCouriers
       tags: [shipping]
-      summary: Get a live Shiprocket shipping quote
-      description: Uses Shiprocket's own courier serviceability/rate calculator; falls back to a flat estimate if Shiprocket isn't connected or no courier is serviceable
+      summary: Courier options and prices for this parcel
+      description: Live from Shiprocket for the pincode, weight and estimated parcel size. Only available while Shiprocket is switched on.
       parameters:
         - name: pincode
           in: query
@@ -348,19 +361,13 @@ paths:
           required: true
           schema:
             type: integer
-        - name: cod
-          in: query
-          required: false
-          description: Whether the order would be paid Cash on Delivery
-          schema:
-            type: boolean
       responses:
         "200":
-          description: Quote
+          description: Options
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ShiprocketRateQuote"
+                $ref: "#/components/schemas/ShiprocketCourierOptions"
   /admin/settings:
     get:
       operationId: adminGetSettings
@@ -490,7 +497,7 @@ paths:
       operationId: adminShipOrder
       tags: [admin-orders]
       summary: Create a Shiprocket shipment for this order
-      description: Requires SHIPROCKET_EMAIL/SHIPROCKET_PASSWORD to be configured on the server
+      description: Books the courier the customer picked at checkout
       parameters:
         - name: id
           in: path
@@ -558,6 +565,29 @@ paths:
               schema:
                 $ref: "#/components/schemas/PackingRecipient"
   /admin/packing-recipients/{id}:
+    patch:
+      operationId: adminUpdatePackingRecipient
+      tags: [admin-orders]
+      summary: Change which alerts a WhatsApp number receives
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PackingRecipientAlertsInput"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PackingRecipient"
     delete:
       operationId: adminDeletePackingRecipient
       tags: [admin-packing-recipients]
@@ -840,26 +870,71 @@ components:
       required:
         - amount
         - source
-    ShiprocketRateQuote:
+    ShiprocketCourierOptions:
       type: object
       properties:
-        amount:
-          type: integer
-        source:
-          type: string
-          enum: [shiprocket_api, flat_estimate]
-        etd:
-          type: string
-          nullable: true
-          description: Estimated delivery date, as returned by Shiprocket
-        courierName:
-          type: string
-          nullable: true
+        parcel:
+          type: object
+          properties:
+            weightKg:
+              type: number
+            lengthCm:
+              type: integer
+            breadthCm:
+              type: integer
+            heightCm:
+              type: integer
+          required:
+            - weightKg
+            - lengthCm
+            - breadthCm
+            - heightCm
+        couriers:
+          type: array
+          items:
+            type: object
+            properties:
+              courierId:
+                type: string
+              name:
+                type: string
+              rate:
+                type: integer
+                description: What the customer pays for shipping with this courier, in rupees
+              etd:
+                type: string
+                nullable: true
+                description: Estimated delivery date
+              deliveryDays:
+                type: integer
+                nullable: true
+              rating:
+                type: number
+                nullable: true
+              mode:
+                type: string
+                enum: [air, surface]
+              chargeKg:
+                type: number
+                description: The weight Shiprocket bills (the larger of actual and volumetric)
+              cheapest:
+                type: boolean
+              fastest:
+                type: boolean
+            required:
+              - courierId
+              - name
+              - rate
+              - etd
+              - deliveryDays
+              - rating
+              - mode
+              - chargeKg
+              - cheapest
+              - fastest
       required:
-        - amount
-        - source
-        - etd
-        - courierName
+        - parcel
+        - couriers
     RateTier:
       type: object
       properties:
@@ -879,9 +954,40 @@ components:
             $ref: "#/components/schemas/RateTier"
         freeDeliveryThreshold:
           type: integer
+        chicoryPricePerKg:
+          type: integer
+          description: Price of chicory per kg, used by the custom roast builder
+        shiprocketEnabled:
+          type: boolean
+          description: Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch)
       required:
         - indiaPostRateTable
         - freeDeliveryThreshold
+        - chicoryPricePerKg
+        - shiprocketEnabled
+    CustomRoastPrices:
+      type: object
+      properties:
+        coffees:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              productName:
+                type: string
+              pricePerKg:
+                type: integer
+            required:
+              - type
+              - productName
+              - pricePerKg
+        chicoryPricePerKg:
+          type: integer
+      required:
+        - coffees
+        - chicoryPricePerKg
     PackingRecipient:
       type: object
       properties:
@@ -891,12 +997,22 @@ components:
           type: string
         phone:
           type: string
+        alerts:
+          type: array
+          items:
+            type: string
+          description: Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled)
+        fromServerSettings:
+          type: boolean
+          description: True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins.
         createdAt:
           type: string
       required:
         - id
         - name
         - phone
+        - alerts
+        - fromServerSettings
         - createdAt
     PackingRecipientInput:
       type: object
@@ -905,9 +1021,23 @@ components:
           type: string
         phone:
           type: string
+        alerts:
+          type: array
+          items:
+            type: string
       required:
         - name
         - phone
+        - alerts
+    PackingRecipientAlertsInput:
+      type: object
+      properties:
+        alerts:
+          type: array
+          items:
+            type: string
+      required:
+        - alerts
     PackingRecipientList:
       type: array
       items:
@@ -975,7 +1105,7 @@ components:
           type: integer
         shippingMethod:
           type: string
-          enum: [shiprocket, india_post]
+          enum: [india_post, shiprocket]
         shippingFee:
           type: integer
         packagingFee:
@@ -984,6 +1114,13 @@ components:
           type: integer
         paymentMethod:
           type: string
+        courierId:
+          type: string
+          nullable: true
+          description: For Shiprocket orders - the courier the customer picked at checkout
+        courierName:
+          type: string
+          nullable: true
         razorpayOrderId:
           type: string
           description: Present when paid via Razorpay; verified server-side before the order is created
@@ -1103,6 +1240,15 @@ components:
         razorpayPaymentId:
           type: string
           nullable: true
+        taxableValue:
+          type: number
+          description: Goods value before GST - the same split the invoice shows
+        cgstAmount:
+          type: number
+        sgstAmount:
+          type: number
+        igstAmount:
+          type: number
         createdAt:
           type: string
         items:
@@ -1124,6 +1270,10 @@ components:
         - paymentMethod
         - paymentStatus
         - status
+        - taxableValue
+        - cgstAmount
+        - sgstAmount
+        - igstAmount
         - createdAt
         - items
     OrderUpdateInput:

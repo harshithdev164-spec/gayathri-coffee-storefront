@@ -9,4 +9,5 @@
 export interface PackingRecipientInput {
   name: string;
   phone: string;
+  alerts: string[];
 }

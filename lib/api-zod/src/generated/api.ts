@@ -318,6 +318,20 @@ export const AdminDeleteProductImageResponse = zod.object({
 
 
 /**
+ * Worked out live from the product prices set in the admin, so the custom roast follows them
+ * @summary Per-kg prices behind the custom roast builder
+ */
+export const GetCustomRoastPricesResponse = zod.object({
+  "coffees": zod.array(zod.object({
+  "type": zod.string(),
+  "productName": zod.string(),
+  "pricePerKg": zod.number().int()
+})),
+  "chicoryPricePerKg": zod.number().int()
+})
+
+
+/**
  * Returns the India Post rate card and free-delivery threshold
  * @summary Get public shipping settings
  */
@@ -326,7 +340,9 @@ export const GetShippingSettingsResponse = zod.object({
   "weightGrams": zod.number().int(),
   "price": zod.number().int()
 })),
-  "freeDeliveryThreshold": zod.number().int()
+  "freeDeliveryThreshold": zod.number().int(),
+  "chicoryPricePerKg": zod.number().int().describe('Price of chicory per kg, used by the custom roast builder'),
+  "shiprocketEnabled": zod.boolean().describe('Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch)')
 })
 
 
@@ -346,20 +362,33 @@ export const GetIndiaPostRateResponse = zod.object({
 
 
 /**
- * Uses Shiprocket's own courier serviceability/rate calculator; falls back to a flat estimate if Shiprocket isn't connected or no courier is serviceable
- * @summary Get a live Shiprocket shipping quote
+ * Live from Shiprocket for the pincode, weight and estimated parcel size. Only available while Shiprocket is switched on.
+ * @summary Courier options and prices for this parcel
  */
-export const GetShiprocketRateQueryParams = zod.object({
+export const GetShiprocketCouriersQueryParams = zod.object({
   "pincode": zod.coerce.string(),
-  "weightGrams": zod.coerce.number().int(),
-  "cod": zod.coerce.boolean().optional().describe('Whether the order would be paid Cash on Delivery')
+  "weightGrams": zod.coerce.number().int()
 })
 
-export const GetShiprocketRateResponse = zod.object({
-  "amount": zod.number().int(),
-  "source": zod.enum(['shiprocket_api', 'flat_estimate']),
-  "etd": zod.string().nullable().describe('Estimated delivery date, as returned by Shiprocket'),
-  "courierName": zod.string().nullable()
+export const GetShiprocketCouriersResponse = zod.object({
+  "parcel": zod.object({
+  "weightKg": zod.number(),
+  "lengthCm": zod.number().int(),
+  "breadthCm": zod.number().int(),
+  "heightCm": zod.number().int()
+}),
+  "couriers": zod.array(zod.object({
+  "courierId": zod.string(),
+  "name": zod.string(),
+  "rate": zod.number().int().describe('What the customer pays for shipping with this courier, in rupees'),
+  "etd": zod.string().nullable().describe('Estimated delivery date'),
+  "deliveryDays": zod.number().int().nullable(),
+  "rating": zod.number().nullable(),
+  "mode": zod.enum(['air', 'surface']),
+  "chargeKg": zod.number().describe('The weight Shiprocket bills (the larger of actual and volumetric)'),
+  "cheapest": zod.boolean(),
+  "fastest": zod.boolean()
+}))
 })
 
 
@@ -371,7 +400,9 @@ export const AdminGetSettingsResponse = zod.object({
   "weightGrams": zod.number().int(),
   "price": zod.number().int()
 })),
-  "freeDeliveryThreshold": zod.number().int()
+  "freeDeliveryThreshold": zod.number().int(),
+  "chicoryPricePerKg": zod.number().int().describe('Price of chicory per kg, used by the custom roast builder'),
+  "shiprocketEnabled": zod.boolean().describe('Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch)')
 })
 
 
@@ -383,7 +414,9 @@ export const AdminUpdateSettingsBody = zod.object({
   "weightGrams": zod.number().int(),
   "price": zod.number().int()
 })),
-  "freeDeliveryThreshold": zod.number().int()
+  "freeDeliveryThreshold": zod.number().int(),
+  "chicoryPricePerKg": zod.number().int().describe('Price of chicory per kg, used by the custom roast builder'),
+  "shiprocketEnabled": zod.boolean().describe('Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch)')
 })
 
 export const AdminUpdateSettingsResponse = zod.object({
@@ -391,7 +424,9 @@ export const AdminUpdateSettingsResponse = zod.object({
   "weightGrams": zod.number().int(),
   "price": zod.number().int()
 })),
-  "freeDeliveryThreshold": zod.number().int()
+  "freeDeliveryThreshold": zod.number().int(),
+  "chicoryPricePerKg": zod.number().int().describe('Price of chicory per kg, used by the custom roast builder'),
+  "shiprocketEnabled": zod.boolean().describe('Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch)')
 })
 
 
@@ -424,11 +459,13 @@ export const CreateRazorpayOrderBody = zod.object({
   "billingState": zod.string().nullish(),
   "notes": zod.string().nullish(),
   "subtotal": zod.number().int(),
-  "shippingMethod": zod.enum(['shiprocket', 'india_post']),
+  "shippingMethod": zod.enum(['india_post', 'shiprocket']),
   "shippingFee": zod.number().int(),
   "packagingFee": zod.number().int().optional(),
   "total": zod.number().int(),
   "paymentMethod": zod.string(),
+  "courierId": zod.string().nullish().describe('For Shiprocket orders - the courier the customer picked at checkout'),
+  "courierName": zod.string().nullish(),
   "razorpayOrderId": zod.string().optional().describe('Present when paid via Razorpay; verified server-side before the order is created'),
   "razorpayPaymentId": zod.string().optional(),
   "razorpaySignature": zod.string().optional(),
@@ -537,11 +574,13 @@ export const CreateOrderBody = zod.object({
   "billingState": zod.string().nullish(),
   "notes": zod.string().nullish(),
   "subtotal": zod.number().int(),
-  "shippingMethod": zod.enum(['shiprocket', 'india_post']),
+  "shippingMethod": zod.enum(['india_post', 'shiprocket']),
   "shippingFee": zod.number().int(),
   "packagingFee": zod.number().int().optional(),
   "total": zod.number().int(),
   "paymentMethod": zod.string(),
+  "courierId": zod.string().nullish().describe('For Shiprocket orders - the courier the customer picked at checkout'),
+  "courierName": zod.string().nullish(),
   "razorpayOrderId": zod.string().optional().describe('Present when paid via Razorpay; verified server-side before the order is created'),
   "razorpayPaymentId": zod.string().optional(),
   "razorpaySignature": zod.string().optional(),
@@ -584,6 +623,10 @@ export const CreateOrderResponse = zod.object({
   "shiprocketShipmentId": zod.string().nullish(),
   "pickupScheduledFor": zod.string().nullish(),
   "razorpayPaymentId": zod.string().nullish(),
+  "taxableValue": zod.number().describe('Goods value before GST - the same split the invoice shows'),
+  "cgstAmount": zod.number(),
+  "sgstAmount": zod.number(),
+  "igstAmount": zod.number(),
   "createdAt": zod.string(),
   "items": zod.array(zod.object({
   "id": zod.string(),
@@ -629,6 +672,10 @@ export const AdminListOrdersResponseItem = zod.object({
   "shiprocketShipmentId": zod.string().nullish(),
   "pickupScheduledFor": zod.string().nullish(),
   "razorpayPaymentId": zod.string().nullish(),
+  "taxableValue": zod.number().describe('Goods value before GST - the same split the invoice shows'),
+  "cgstAmount": zod.number(),
+  "sgstAmount": zod.number(),
+  "igstAmount": zod.number(),
   "createdAt": zod.string(),
   "items": zod.array(zod.object({
   "id": zod.string(),
@@ -642,7 +689,7 @@ export const AdminListOrdersResponse = zod.array(AdminListOrdersResponseItem)
 
 
 /**
- * Requires SHIPROCKET_EMAIL/SHIPROCKET_PASSWORD to be configured on the server
+ * Books the courier the customer picked at checkout
  * @summary Create a Shiprocket shipment for this order
  */
 export const AdminShipOrderParams = zod.object({
@@ -680,6 +727,10 @@ export const AdminShipOrderResponse = zod.object({
   "shiprocketShipmentId": zod.string().nullish(),
   "pickupScheduledFor": zod.string().nullish(),
   "razorpayPaymentId": zod.string().nullish(),
+  "taxableValue": zod.number().describe('Goods value before GST - the same split the invoice shows'),
+  "cgstAmount": zod.number(),
+  "sgstAmount": zod.number(),
+  "igstAmount": zod.number(),
   "createdAt": zod.string(),
   "items": zod.array(zod.object({
   "id": zod.string(),
@@ -735,6 +786,10 @@ export const AdminUpdateOrderResponse = zod.object({
   "shiprocketShipmentId": zod.string().nullish(),
   "pickupScheduledFor": zod.string().nullish(),
   "razorpayPaymentId": zod.string().nullish(),
+  "taxableValue": zod.number().describe('Goods value before GST - the same split the invoice shows'),
+  "cgstAmount": zod.number(),
+  "sgstAmount": zod.number(),
+  "igstAmount": zod.number(),
   "createdAt": zod.string(),
   "items": zod.array(zod.object({
   "id": zod.string(),
@@ -753,6 +808,8 @@ export const AdminListPackingRecipientsResponseItem = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "phone": zod.string(),
+  "alerts": zod.array(zod.string()).describe('Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled)'),
+  "fromServerSettings": zod.boolean().describe('True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins.'),
   "createdAt": zod.string()
 })
 export const AdminListPackingRecipientsResponse = zod.array(AdminListPackingRecipientsResponseItem)
@@ -763,13 +820,37 @@ export const AdminListPackingRecipientsResponse = zod.array(AdminListPackingReci
  */
 export const AdminCreatePackingRecipientBody = zod.object({
   "name": zod.string(),
-  "phone": zod.string()
+  "phone": zod.string(),
+  "alerts": zod.array(zod.string())
 })
 
 export const AdminCreatePackingRecipientResponse = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "phone": zod.string(),
+  "alerts": zod.array(zod.string()).describe('Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled)'),
+  "fromServerSettings": zod.boolean().describe('True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins.'),
+  "createdAt": zod.string()
+})
+
+
+/**
+ * @summary Change which alerts a WhatsApp number receives
+ */
+export const AdminUpdatePackingRecipientParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const AdminUpdatePackingRecipientBody = zod.object({
+  "alerts": zod.array(zod.string())
+})
+
+export const AdminUpdatePackingRecipientResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "phone": zod.string(),
+  "alerts": zod.array(zod.string()).describe('Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled)'),
+  "fromServerSettings": zod.boolean().describe('True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins.'),
   "createdAt": zod.string()
 })
 

@@ -15,14 +15,14 @@ import {
 } from "@workspace/api-zod";
 import { setAdminSession, clearAdminSession, getAdminSession, isAdminAuthDisabled } from "../../lib/session";
 import { sendAdminOtpWhatsApp } from "../../lib/whatsapp";
-import { isRole, permissionsFor } from "../../lib/roles";
+import { isRole, effectivePermissions } from "../../lib/roles";
 import { db as database, auditLogTable } from "@workspace/db";
 import type { AdminUser } from "@workspace/db";
 
 // What the admin screen needs to know about the person who just logged in.
-function meBody(admin: Pick<AdminUser, "email" | "name" | "role">) {
+function meBody(admin: Pick<AdminUser, "email" | "name" | "role"> & { permissions?: string | null }) {
   const role = isRole(admin.role) ? admin.role : "logistics"; // an unknown role gets the least access
-  return { email: admin.email, name: admin.name, role, permissions: permissionsFor(role) };
+  return { email: admin.email, name: admin.name, role, permissions: effectivePermissions(role, admin.permissions) };
 }
 
 const logLogin = (admin: AdminUser, how: string) =>

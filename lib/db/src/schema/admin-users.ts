@@ -10,6 +10,8 @@ export const adminUsersTable = pgTable("admin_users", {
   // "superadmin" | "finance" | "logistics". Everyone who existed before roles became a superadmin.
   role: text("role").notNull().default("superadmin"),
   name: text("name"),
+  // Comma-separated permission keys chosen for this person. null = use the defaults of their role.
+  permissions: text("permissions"),
   // Deactivated people can't log in and any session they already have stops working at once.
   active: boolean("active").notNull().default(true),
   otpCodeHash: text("otp_code_hash"),

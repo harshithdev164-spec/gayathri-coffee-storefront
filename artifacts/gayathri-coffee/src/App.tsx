@@ -29,8 +29,11 @@ import logoPath from '@assets/Gayathri_Coffee_Logo_1789394897707.png';
 import heroPath from '@assets/hero-poster.png';
 import CircularCarousel from './components/CircularCarousel';
 import lottie from 'lottie-web';
-import { useListProducts, useGetShippingSettings, useGetIndiaPostRate, getGetIndiaPostRateQueryKey, useGetShiprocketRate, getGetShiprocketRateQueryKey, useCreateOrder, useGetPaymentSettings, useCreateRazorpayOrder, type ProductWithDetails } from '@workspace/api-client-react';
+import { useListProducts, useGetCustomRoastPrices, getGetCustomRoastPricesQueryKey, useGetShiprocketCouriers, getGetShiprocketCouriersQueryKey, useGetShippingSettings, useGetIndiaPostRate, getGetIndiaPostRateQueryKey, useCreateOrder, useGetPaymentSettings, useCreateRazorpayOrder, type ProductWithDetails } from '@workspace/api-client-react';
 import { AdminLoginPage, AdminPage } from './Admin';
+import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
+import { TypeAhead } from './components/type-ahead';
+import { usePlaceSearch } from './place-search';
 
 const leafIcons = Array.from({ length: 8 }, (_, i) => `/icons/leaf-${String(i + 1).padStart(2, '0')}.svg`);
 const [leafIcon1, leafIcon2, leafIcon3, leafIcon4, leafIcon5, leafIcon6, leafIcon7, leafIcon8] = leafIcons;
@@ -58,6 +61,8 @@ type Product = {
   badge?: string;
   /** Every size this product is sold in, with its own price (smallest first). */
   sizes?: SizeOption[];
+  /** Set on custom roast blends, so their price can follow the live coffee and chicory prices. */
+  customBlend?: { type1: string; type2: string; blend1: number; blend2: number; blend3: number };
 };
 
 type SizeOption = { label: string; grams: number; price: number; isDefault: boolean };
@@ -73,8 +78,45 @@ type CartItem = { product: Product; quantity: number };
 type CartContextValue = { cart: CartItem[]; setCart: Dispatch<SetStateAction<CartItem[]>> };
 const CartContext = createContext<CartContextValue | null>(null);
 
+type CustomRoastPriceList = { coffees: { type: string; pricePerKg: number }[]; chicoryPricePerKg: number };
+
+// Price of a 1 kg custom blend from the live per-kg prices. Null while a coffee's price isn't known.
+function customBlendPrice(blend: NonNullable<Product['customBlend']>, prices: CustomRoastPriceList): number | null {
+  const p1 = prices.coffees.find((c) => c.type === blend.type1)?.pricePerKg;
+  const p2 = prices.coffees.find((c) => c.type === blend.type2)?.pricePerKg;
+  if (p1 === undefined || p2 === undefined) return null;
+  return Math.round((blend.blend1 / 100) * p1 + (blend.blend2 / 100) * p2 + (blend.blend3 / 100) * prices.chicoryPricePerKg);
+}
+
+// How often a page re-checks the custom roast prices. Changing a price (or the chicory price) in the admin
+// reaches customers within this long, with no reload.
+const ROAST_PRICE_REFRESH_MS = 10_000;
+
 function CartProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
+
+  // A custom blend already in the basket follows the live prices too, so the basket and the checkout total
+  // never show a price that is out of date.
+  const hasCustomBlend = cart.some((item) => item.product.customBlend);
+  const { data: roastPrices } = useGetCustomRoastPrices({
+    query: { queryKey: getGetCustomRoastPricesQueryKey(), enabled: hasCustomBlend, refetchInterval: ROAST_PRICE_REFRESH_MS, refetchOnWindowFocus: true, staleTime: 0 },
+  });
+  useEffect(() => {
+    if (!roastPrices) return;
+    setCart((current) => {
+      let changed = false;
+      const next = current.map((item) => {
+        const blend = item.product.customBlend;
+        if (!blend) return item;
+        const price = customBlendPrice(blend, roastPrices);
+        if (price === null || price === item.product.price) return item;
+        changed = true;
+        return { ...item, product: { ...item.product, price } };
+      });
+      return changed ? next : current;
+    });
+  }, [roastPrices]);
+
   return <CartContext.Provider value={{ cart, setCart }}>{children}</CartContext.Provider>;
 }
 
@@ -142,16 +184,6 @@ const categoryShots: CategoryShot[] = [
   { label: 'Pure Coffee', filter: 'Pure Coffee', tagline: 'Single-estate, unblended', image: categoryPhotoPure },
   { label: 'Decoction', filter: 'Decoction', tagline: 'Ready-to-pour concentrate', image: categoryPhotoDecoction },
   { label: 'Tea', filter: 'Tea', tagline: 'Estate-grown leaves', image: categoryPhotoTea },
-];
-
-// Keep these names exact — the backend matches them to decide CGST+SGST vs IGST on the invoice.
-const INDIAN_STATES = [
-  'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
-  'Chhattisgarh', 'Dadra and Nagar Haveli', 'Daman and Diu', 'Delhi', 'Goa', 'Gujarat', 'Haryana',
-  'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep',
-  'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Puducherry',
-  'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand',
-  'West Bengal',
 ];
 
 // Products without a photo show their name on a plain tile — never a stock pack image that looks like another product.
@@ -905,7 +937,7 @@ function Storefront({ onSwitchBrand }: { onSwitchBrand: (originX: string, origin
         </section>
 
         <section id="ritual" className="mx-auto max-w-[1400px] px-5 py-20 sm:px-8 md:py-28 lg:px-12">
-          <div className="grid gap-12 lg:grid-cols-[1.1fr_.9fr] lg:items-center">
+          <div className="grid gap-12 lg:grid-cols-[1.1fr_.9fr] lg:items-stretch">
             <div className="relative rounded-[2rem] border border-[#e2d5c1] bg-[#fdfbf6] p-8 sm:p-12">
               <div className="absolute right-7 top-7 text-[#c9a15a]"><Sparkles size={26} strokeWidth={1.4} /></div>
               <p className="mono text-[10px] uppercase tracking-[.22em] text-[#b83a36]">The South Indian way</p>
@@ -923,7 +955,7 @@ function Storefront({ onSwitchBrand }: { onSwitchBrand: (originX: string, origin
                 ))}
               </div>
             </div>
-            <div className="lg:pl-12">
+            <div className="flex min-w-0 flex-col justify-center lg:pl-12">
               <ReviewSlider reviews={gayathriReviews} />
               <div className="mt-12 border-t border-[#decdb9] pt-6"><p className="text-sm leading-[1.7] text-[#775e53]">Not sure where to start?</p><button type="button" onClick={() => scrollTo(`#${categorySlug('Coffee Powder')}`)} className="mt-3 flex items-center gap-2 text-sm font-semibold text-[#b83a36]" data-testid="button-start-signature">Start with our signatures <ArrowRight size={15} /></button></div>
             </div>
@@ -1218,7 +1250,7 @@ function ReviewSlider({ reviews }: { reviews: Review[] }) {
     if (track) track.scrollBy({ left: delta * track.clientWidth, behavior: 'smooth' });
   };
   return (
-    <div data-testid="review-slider">
+    <div className="min-w-0" data-testid="review-slider">
       <div
         ref={trackRef}
         onScroll={(e) => setIndex(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
@@ -1227,12 +1259,13 @@ function ReviewSlider({ reviews }: { reviews: Review[] }) {
         {reviews.map((review) => (
           <figure key={review.quote} className="m-0 w-full shrink-0 snap-start pr-1">
             {review.author ? (
-              <div className="mb-7 flex gap-1 text-[#b83a36]">{[1, 2, 3, 4, 5].map((star) => <Star key={star} size={15} fill="currentColor" />)}</div>
+              <div className="mb-5 flex h-4 items-center gap-1 text-[#b83a36]">{[1, 2, 3, 4, 5].map((star) => <Star key={star} size={15} fill="currentColor" />)}</div>
             ) : (
-              <p className="mono mb-7 text-[10px] uppercase tracking-[.22em] text-[#b83a36]">The Gayathri way</p>
+              <p className="mono mb-5 flex h-4 items-center text-[10px] uppercase tracking-[.22em] text-[#b83a36]">The Gayathri way</p>
             )}
-            <blockquote className="serif text-3xl leading-[1.2] text-[#67232d] sm:text-4xl">{review.author ? `“${review.quote}”` : review.quote}</blockquote>
-            {review.author ? <figcaption className="mono mt-7 text-[10px] uppercase tracking-[.18em] text-[#9a7564]">— {review.author}</figcaption> : null}
+            {/* One size for every slide. The slides sit in one row, so all of them stretch to the tallest quote. */}
+            <blockquote className="serif text-xl leading-[1.45] text-[#67232d] sm:text-2xl sm:leading-[1.4]">{review.author ? `“${review.quote}”` : review.quote}</blockquote>
+            <figcaption className="mono mt-5 h-4 text-[10px] uppercase tracking-[.18em] text-[#9a7564]">{review.author ? `— ${review.author}` : ''}</figcaption>
           </figure>
         ))}
       </div>
@@ -1545,9 +1578,8 @@ function BrandExperience() {
 
 type CoffeeTypeOption = 'Arabica' | 'Robusta' | 'Peaberry' | 'Pure-A' | 'Mysore Nuggets';
 const coffeeTypeOptions: CoffeeTypeOption[] = ['Arabica', 'Robusta', 'Peaberry', 'Pure-A', 'Mysore Nuggets'];
-// ₹ per kg, matching the Pure Coffee price list (Arabica AA, Robusta AA, Pure-PB, Pure-A, Mysore Nuggets).
-const coffeeTypePricePerKg: Record<CoffeeTypeOption, number> = { Arabica: 1200, Robusta: 1000, Peaberry: 980, 'Pure-A': 980, 'Mysore Nuggets': 1160 };
-const chicoryPricePerKg = 90;
+// Prices are not typed in here any more: they come from the server, which works them out from the product
+// prices set in the admin (and the chicory price in Settings), so the custom roast always follows them.
 
 type GrindOption = 'Coarse' | 'Medium' | 'Fine' | 'Roasted Beans';
 const grindOptions: GrindOption[] = ['Coarse', 'Medium', 'Fine', 'Roasted Beans'];
@@ -1657,11 +1689,15 @@ function CustomRoastPage() {
     bump();
   };
 
-  const totalPrice = Math.round(
-    (blend1 / 100) * coffeeTypePricePerKg[type1] +
-      (blend2 / 100) * coffeeTypePricePerKg[type2] +
-      (blend3 / 100) * chicoryPricePerKg,
-  );
+  // Re-checked every minute and whenever the tab is focused, so a price change in the admin shows up
+  // without anyone reloading the page.
+  const { data: roastPrices, isError: roastPricesFailed } = useGetCustomRoastPrices({
+    query: { queryKey: getGetCustomRoastPricesQueryKey(), refetchInterval: ROAST_PRICE_REFRESH_MS, refetchOnWindowFocus: true, staleTime: 0 },
+  });
+  const blendNow = { type1, type2, blend1, blend2, blend3 };
+  const livePrice = roastPrices ? customBlendPrice(blendNow, roastPrices) : null;
+  const pricesReady = livePrice !== null;
+  const totalPrice = livePrice ?? 0;
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -1680,6 +1716,7 @@ function CustomRoastPage() {
   }, [cartOpen]);
 
   const handleAddToCart = () => {
+    if (!pricesReady) return;
     const id = `custom-${type1}-${type2}-${blend1}-${blend3}-${grind}`.toLowerCase().replace(/\s+/g, '-');
     const product: Product = {
       id,
@@ -1687,6 +1724,7 @@ function CustomRoastPage() {
       shortName: 'Custom Blend',
       description: `${blend3}% chicory · ${grind} grind`,
       price: totalPrice,
+      customBlend: blendNow,
       weightGrams: 1000,
       category: 'Custom Blend',
       roast: grind,
@@ -1907,12 +1945,13 @@ function CustomRoastPage() {
               </div>
               <div className="mt-6 flex items-center justify-between border-t border-[#f9e7c5]/20 pt-5">
                 <span className="text-sm font-semibold uppercase tracking-[.14em]">Total price</span>
-                <span className="serif text-3xl">{formatPrice(totalPrice)}</span>
+                <span className="serif text-3xl">{pricesReady ? formatPrice(totalPrice) : roastPricesFailed ? 'Unavailable' : '…'}</span>
               </div>
               <p className="mt-1 text-[10px] text-[#d9bfa9]/70">Per KG · placeholder pricing</p>
               <button
                 type="button"
                 onClick={handleAddToCart}
+                disabled={!pricesReady}
                 className={`mt-6 flex w-full items-center justify-center gap-2 rounded-full px-5 py-4 text-sm font-semibold uppercase tracking-[.12em] transition-colors ${added ? 'bg-[#3f8f5f] text-white' : 'bg-[#c9a15a] text-[#241202] hover:bg-[#d9b370]'}`}
                 data-testid="button-add-custom-to-cart"
               >
@@ -1948,8 +1987,115 @@ function CustomRoastPage() {
 }
 
 type ShippingMethod = 'shiprocket' | 'india_post';
+type ChosenCourier = { id: string; name: string; rate: number; etd: string | null; days: number | null };
 // No extra packaging charge is added to orders any more (kept at 0 so older code paths still work).
 const PACKAGING_FEE = 0;
+
+// Popup where the customer picks which courier takes their parcel. The list and prices come live from Shiprocket
+// for their pincode and their parcel's weight and (estimated) box size. Shipping is paid by the customer.
+function CourierPicker({ pincode, weightGrams, selectedId, onSelect, onClose }: {
+  pincode: string;
+  weightGrams: number;
+  selectedId: string | null;
+  onSelect: (courier: ChosenCourier) => void;
+  onClose: () => void;
+}) {
+  const params = { pincode, weightGrams };
+  const { data, isLoading, isError, refetch, isFetching } = useGetShiprocketCouriers(params, {
+    query: { queryKey: getGetShiprocketCouriersQueryKey(params), retry: 1, staleTime: 0 },
+  });
+  const [picked, setPicked] = useState<string | null>(selectedId);
+  const chosen = data?.couriers.find((c) => c.courierId === picked) ?? null;
+
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end justify-center bg-[#3a161e]/55 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" aria-label="Choose a courier" data-testid="modal-courier-picker">
+      <div className="flex max-h-[92vh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-[1.5rem] bg-[#fdf8f1] text-[#67232d] sm:rounded-[1.5rem]">
+        <div className="flex items-start justify-between border-b border-[#decdb9] px-6 py-4">
+          <div>
+            <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Courier delivery to {pincode}</p>
+            <h2 className="serif text-2xl">Choose your courier</h2>
+          </div>
+          <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-full hover:bg-[#efe1d2]" aria-label="Close" data-testid="button-courier-close"><X size={18} /></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          {data ? (
+            <p className="rounded-xl border border-[#c9a15a]/50 bg-[#c9a15a]/10 px-4 py-3 text-xs leading-relaxed text-[#775e53]" data-testid="text-parcel-summary">
+              Your parcel: about <span className="font-semibold text-[#67232d]">{data.parcel.weightKg} kg</span>, packed in a box of roughly {data.parcel.lengthCm} × {data.parcel.breadthCm} × {data.parcel.heightCm} cm. Each courier's price is worked out from this weight and size, and from the distance to your pincode. Shipping is paid by you.
+            </p>
+          ) : null}
+
+          {isLoading ? (
+            <div className="mt-4 space-y-3" aria-busy="true">
+              {[0, 1, 2].map((i) => <div key={i} className="h-[76px] animate-pulse rounded-xl border border-[#decdb9] bg-white" />)}
+              <p className="text-center text-xs text-[#9a7564]">Getting live prices from the couriers…</p>
+            </div>
+          ) : null}
+
+          {isError ? (
+            <div className="mt-4 rounded-xl border border-[#b83a36]/40 bg-[#b83a36]/5 px-4 py-4 text-sm text-[#b83a36]" data-testid="text-courier-error">
+              We couldn't load courier prices just now.
+              <button type="button" onClick={() => void refetch()} disabled={isFetching} className="ml-2 font-semibold underline">Try again</button>
+            </div>
+          ) : null}
+
+          {data && data.couriers.length === 0 ? (
+            <p className="mt-4 rounded-xl border border-[#decdb9] bg-white px-4 py-4 text-sm text-[#775e53]" data-testid="text-no-couriers">No courier delivers to this pincode. Please use standard delivery (India Post) instead.</p>
+          ) : null}
+
+          <div className="mt-4 space-y-3" role="radiogroup" aria-label="Couriers">
+            {data?.couriers.map((c) => (
+              <button
+                key={c.courierId}
+                type="button"
+                role="radio"
+                aria-checked={picked === c.courierId}
+                onClick={() => setPicked(c.courierId)}
+                className={`flex w-full items-start gap-3 rounded-xl border px-4 py-3.5 text-left transition-colors ${picked === c.courierId ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] bg-white hover:border-[#c9a15a]'}`}
+                data-testid={`option-courier-${c.courierId}`}
+              >
+                <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border ${picked === c.courierId ? 'border-[#f9e7c5] bg-[#f9e7c5] text-[#67232d]' : 'border-[#decdb9]'}`}>{picked === c.courierId ? <Check size={12} /> : null}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    {c.name}
+                    {c.cheapest ? <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.08em] ${picked === c.courierId ? 'bg-[#f9e7c5]/20' : 'bg-[#3f8f5f]/15 text-[#2f6b46]'}`}>Cheapest</span> : null}
+                    {c.fastest ? <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.08em] ${picked === c.courierId ? 'bg-[#f9e7c5]/20' : 'bg-[#c9a15a]/25 text-[#8a5a2b]'}`}>Fastest</span> : null}
+                  </span>
+                  <span className={`mt-1 block text-xs ${picked === c.courierId ? 'text-[#d9bfa9]' : 'text-[#775e53]'}`}>
+                    {c.etd ? `Arrives by ${c.etd}` : 'Delivery date confirmed at dispatch'}{c.deliveryDays ? ` · about ${c.deliveryDays} day${c.deliveryDays === 1 ? '' : 's'}` : ''} · {c.mode === 'air' ? 'Air' : 'Surface'}
+                  </span>
+                  <span className={`mt-0.5 flex items-center gap-2 text-[10px] ${picked === c.courierId ? 'text-[#d9bfa9]/80' : 'text-[#9a7564]'}`}>
+                    {c.rating ? <span className="inline-flex items-center gap-0.5"><Star size={10} fill="currentColor" /> {c.rating.toFixed(1)}</span> : null}
+                    <span>Billed on {c.chargeKg} kg</span>
+                  </span>
+                </span>
+                <span className="mono shrink-0 text-base font-semibold">{formatPrice(c.rate)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="border-t border-[#decdb9] bg-[#f1e5d8] px-6 py-4">
+          <button
+            type="button"
+            disabled={!chosen}
+            onClick={() => { if (chosen) onSelect({ id: chosen.courierId, name: chosen.name, rate: chosen.rate, etd: chosen.etd, days: chosen.deliveryDays }); }}
+            className="flex w-full items-center justify-center gap-2 rounded-full bg-[#67232d] px-5 py-3.5 text-sm font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-50"
+            data-testid="button-courier-confirm"
+          >
+            {chosen ? `Ship with ${chosen.name} · ${formatPrice(chosen.rate)}` : 'Select a courier'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function lookupIndiaPostFee(totalWeightGrams: number, table: { weightGrams: number; price: number }[]): number {
   if (table.length === 0) return 60;
@@ -2004,8 +2150,12 @@ function CheckoutPage() {
   const [billingCity, setBillingCity] = useState('');
   const [billingState, setBillingState] = useState('');
   const [billingPincode, setBillingPincode] = useState('');
+  const shippingPlaces = usePlaceSearch(city, state);
+  const billingPlaces = usePlaceSearch(billingCity, billingState);
   const [notes, setNotes] = useState('');
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod>('india_post');
+  const [courier, setCourier] = useState<ChosenCourier | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   // No COD — every order pays online through Razorpay.
   const payment = 'Online';
   const [placed, setPlaced] = useState(false);
@@ -2034,20 +2184,13 @@ function CheckoutPage() {
   });
   const indiaPostFee = liveIndiaPostRate?.amount ?? lookupIndiaPostFee(totalWeightGrams, indiaPostRateTable);
 
-  // Shiprocket quotes come from Shiprocket's own rate calculator. When it can't quote (the pincode isn't
-  // serviceable, or Shiprocket is unreachable) the server answers with a flat estimate - never offer
-  // Shiprocket in that case, since the parcel could not be booked.
-  const shiprocketRateParams = { pincode: pincode.trim(), weightGrams: totalWeightGrams, cod: false };
-  const { data: liveShiprocketRate, isFetching: shiprocketRateLoading } = useGetShiprocketRate(shiprocketRateParams, {
-    query: { enabled: pincodeValid && totalWeightGrams > 0, queryKey: getGetShiprocketRateQueryKey(shiprocketRateParams) },
-  });
-  const shiprocketAvailable = pincodeValid && liveShiprocketRate?.source === 'shiprocket_api';
-  const shiprocketFee = liveShiprocketRate?.amount ?? 0;
-  useEffect(() => {
-    if (shippingMethod === 'shiprocket' && pincodeValid && !shiprocketRateLoading && !shiprocketAvailable) setShippingMethod('india_post');
-  }, [shippingMethod, pincodeValid, shiprocketRateLoading, shiprocketAvailable]);
+  // The admin switch in Settings: courier delivery only appears while it is on.
+  const shiprocketOn = Boolean(shippingSettings?.shiprocketEnabled);
+  // Courier prices depend on the pincode and the weight, so a different pincode or basket means choosing again.
+  useEffect(() => { setCourier(null); }, [pincode, totalWeightGrams]);
+  useEffect(() => { if (!shiprocketOn && shippingMethod === 'shiprocket') setShippingMethod('india_post'); }, [shiprocketOn, shippingMethod]);
 
-  const deliveryFee = shippingMethod === 'shiprocket' && shiprocketAvailable ? shiprocketFee : indiaPostFee;
+  const deliveryFee = shippingMethod === 'shiprocket' ? courier?.rate ?? 0 : indiaPostFee;
   const total = subtotal + deliveryFee + PACKAGING_FEE;
 
   const createOrder = useCreateOrder({
@@ -2078,6 +2221,8 @@ function CheckoutPage() {
     subtotal,
     shippingMethod,
     shippingFee: deliveryFee,
+    courierId: shippingMethod === 'shiprocket' ? courier?.id ?? null : null,
+    courierName: shippingMethod === 'shiprocket' ? courier?.name ?? null : null,
     packagingFee: PACKAGING_FEE,
     total,
     paymentMethod: payment,
@@ -2099,6 +2244,7 @@ function CheckoutPage() {
     if (!city.trim()) missing.push('city');
     if (!state) missing.push('state');
     if (!pincode.trim() || pincode.trim().length < 6) missing.push('a valid pincode');
+    if (shippingMethod === 'shiprocket' && !courier) missing.push('a courier (choose one under Shipping method)');
     if (!billingSameAsShipping) {
       if (!billingAddress.trim()) missing.push('billing address');
       if (!billingCity.trim()) missing.push('billing city');
@@ -2163,6 +2309,8 @@ function CheckoutPage() {
       rzp.open();
     } catch (err) {
       setPlaceError(err instanceof Error ? err.message : 'Could not start the payment. Please try again.');
+      // A changed or unavailable courier price: make them pick again so they see the current price.
+      if (shippingMethod === 'shiprocket') setCourier(null);
     }
   };
 
@@ -2240,17 +2388,28 @@ function CheckoutPage() {
                   <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Address</span>
                   <textarea value={address} onChange={(event) => setAddress(event.target.value)} placeholder="House no, street, landmark" className="mt-2 min-h-[76px] w-full border border-[#decdb9] bg-transparent p-3 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]" data-testid="input-checkout-address" />
                 </label>
-                <label className="block">
+                <div className="block">
                   <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">City</span>
-                  <input type="text" value={city} onChange={(event) => setCity(event.target.value)} placeholder="Mysore" className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]" data-testid="input-checkout-city" />
-                </label>
-                <label className="block">
+                  <TypeAhead
+                    value={city}
+                    onChange={(next) => {
+                      setCity(next);
+                      // Picking a known city also fills in its state (only when that is unambiguous).
+                      const matched = !state ? stateForCity(next) : null;
+                      if (matched) setState(matched);
+                    }}
+                    options={state ? CITIES_BY_STATE[state] ?? ALL_CITIES : ALL_CITIES}
+                    extraOptions={shippingPlaces.names}
+                    loading={shippingPlaces.loading}
+                    allowFreeText
+                    placeholder="Start typing your city"
+                    testId="input-checkout-city"
+                  />
+                </div>
+                <div className="block">
                   <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">State</span>
-                  <select value={state} onChange={(event) => setState(event.target.value)} className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none" data-testid="select-checkout-state">
-                    <option value="">Select state</option>
-                    {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                </label>
+                  <TypeAhead value={state} onChange={setState} options={INDIAN_STATES} allowFreeText={false} placeholder="Start typing your state" testId="select-checkout-state" />
+                </div>
                 <label className="flex items-center gap-2 sm:col-span-2">
                   <input
                     type="checkbox"
@@ -2267,21 +2426,32 @@ function CheckoutPage() {
                       <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Billing address</span>
                       <textarea value={billingAddress} onChange={(event) => setBillingAddress(event.target.value)} placeholder="House no, street, landmark" className="mt-2 min-h-[76px] w-full border border-[#decdb9] bg-transparent p-3 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]" data-testid="input-checkout-billing-address" />
                     </label>
-                    <label className="block">
+                    <div className="block">
                       <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Billing city</span>
-                      <input type="text" value={billingCity} onChange={(event) => setBillingCity(event.target.value)} placeholder="Mysore" className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]" data-testid="input-checkout-billing-city" />
-                    </label>
+                      <TypeAhead
+                        value={billingCity}
+                        onChange={(next) => {
+                          setBillingCity(next);
+                          // Picking a known city also fills in its state (only when that is unambiguous).
+                          const matched = !billingState ? stateForCity(next) : null;
+                          if (matched) setBillingState(matched);
+                        }}
+                        options={billingState ? CITIES_BY_STATE[billingState] ?? ALL_CITIES : ALL_CITIES}
+                        extraOptions={billingPlaces.names}
+                        loading={billingPlaces.loading}
+                        allowFreeText
+                        placeholder="Start typing your city"
+                        testId="input-checkout-billing-city"
+                      />
+                    </div>
                     <label className="block">
                       <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Billing pincode</span>
                       <input type="text" value={billingPincode} onChange={(event) => setBillingPincode(event.target.value)} placeholder="560001" className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]" data-testid="input-checkout-billing-pincode" />
                     </label>
-                    <label className="block">
+                    <div className="block">
                       <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Billing state</span>
-                      <select value={billingState} onChange={(event) => setBillingState(event.target.value)} className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none" data-testid="select-checkout-billing-state">
-                        <option value="">Select state</option>
-                        {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-                      </select>
-                    </label>
+                      <TypeAhead value={billingState} onChange={setBillingState} options={INDIAN_STATES} allowFreeText={false} placeholder="Start typing your state" testId="select-checkout-billing-state" />
+                    </div>
                   </>
                 ) : null}
                 <label className="block sm:col-span-2">
@@ -2298,7 +2468,7 @@ function CheckoutPage() {
 
             <div className="rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8">
               <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Shipping method</p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className={`mt-4 grid gap-3 ${shiprocketOn ? 'sm:grid-cols-2' : ''}`}>
                 <button
                   type="button"
                   onClick={() => setShippingMethod('india_post')}
@@ -2306,30 +2476,54 @@ function CheckoutPage() {
                   data-testid="button-shipping-india-post"
                 >
                   <span className="block text-sm font-semibold">Standard delivery</span>
-                  <span className={`mt-1 block text-xs ${shippingMethod === 'india_post' ? 'text-[#d9bfa9]' : 'text-[#9a7564]'}`}>Regular post · 5-8 business days</span>
+                  <span className={`mt-1 block text-xs ${shippingMethod === 'india_post' ? 'text-[#d9bfa9]' : 'text-[#9a7564]'}`}>India Post · 5-8 business days</span>
                   <span className="mono mt-2 block text-sm">
                     {pincodeValid && indiaPostRateLoading ? 'Calculating…' : formatPrice(indiaPostFee)}
                   </span>
                   {!pincodeValid ? <span className={`mt-1 block text-[10px] ${shippingMethod === 'india_post' ? 'text-[#d9bfa9]/70' : 'text-[#9a7564]/80'}`}>Enter your pincode above for an exact rate</span> : null}
                 </button>
-                <button
-                  type="button"
-                  disabled={pincodeValid && !shiprocketRateLoading && !shiprocketAvailable}
-                  onClick={() => setShippingMethod('shiprocket')}
-                  className={`rounded-xl border px-4 py-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${shippingMethod === 'shiprocket' ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`}
-                  data-testid="button-shipping-shiprocket"
-                >
-                  <span className="block text-sm font-semibold">Express delivery</span>
-                  <span className={`mt-1 block text-xs ${shippingMethod === 'shiprocket' ? 'text-[#d9bfa9]' : 'text-[#9a7564]'}`}>
-                    Courier via Shiprocket{liveShiprocketRate?.source === 'shiprocket_api' && liveShiprocketRate.etd ? ` · arrives by ${liveShiprocketRate.etd}` : ' · 2-4 business days'}
-                  </span>
-                  <span className="mono mt-2 block text-sm">
-                    {!pincodeValid ? '—' : shiprocketRateLoading ? 'Calculating…' : shiprocketAvailable ? formatPrice(shiprocketFee) : 'Not available'}
-                  </span>
-                  {!pincodeValid ? <span className={`mt-1 block text-[10px] ${shippingMethod === 'shiprocket' ? 'text-[#d9bfa9]/70' : 'text-[#9a7564]/80'}`}>Enter your pincode above to see the rate</span> : null}
-                  {pincodeValid && !shiprocketRateLoading && !shiprocketAvailable ? <span className="mt-1 block text-[10px] text-[#9a7564]/80">Express courier doesn't reach this pincode - use standard delivery</span> : null}
-                </button>
+                {shiprocketOn ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShippingMethod('shiprocket');
+                      if (pincodeValid) setPickerOpen(true);
+                      else setErrors(['a valid pincode (needed to show courier prices)']);
+                    }}
+                    className={`rounded-xl border px-4 py-4 text-left transition-colors ${shippingMethod === 'shiprocket' ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`}
+                    data-testid="button-shipping-shiprocket"
+                  >
+                    <span className="block text-sm font-semibold">Courier delivery</span>
+                    <span className={`mt-1 block text-xs ${shippingMethod === 'shiprocket' ? 'text-[#d9bfa9]' : 'text-[#9a7564]'}`}>
+                      {courier ? `${courier.name}${courier.etd ? ` · arrives by ${courier.etd}` : ''}` : 'Choose a courier partner · faster delivery'}
+                    </span>
+                    <span className="mono mt-2 block text-sm" data-testid="text-courier-fee">{courier ? formatPrice(courier.rate) : pincodeValid ? 'Choose a courier' : '—'}</span>
+                    {shippingMethod === 'shiprocket' && courier ? (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(event) => { event.stopPropagation(); setPickerOpen(true); }}
+                        onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); setPickerOpen(true); } }}
+                        className="mt-1 inline-block text-[10px] font-semibold uppercase tracking-[.1em] underline"
+                        data-testid="button-change-courier"
+                      >
+                        Change courier
+                      </span>
+                    ) : null}
+                    {!pincodeValid ? <span className={`mt-1 block text-[10px] ${shippingMethod === 'shiprocket' ? 'text-[#d9bfa9]/70' : 'text-[#9a7564]/80'}`}>Enter your pincode above to see courier prices</span> : null}
+                  </button>
+                ) : null}
               </div>
+              {shippingMethod === 'shiprocket' ? <p className="mt-3 text-[11px] text-[#9a7564]">Courier shipping is charged at the courier's price for your parcel's weight and size and is paid by you. It is added to your total.</p> : null}
+              {pickerOpen && pincodeValid ? (
+                <CourierPicker
+                  pincode={pincode.trim()}
+                  weightGrams={totalWeightGrams}
+                  selectedId={courier?.id ?? null}
+                  onSelect={(chosen) => { setCourier(chosen); setPickerOpen(false); setErrors([]); }}
+                  onClose={() => { setPickerOpen(false); if (!courier) setShippingMethod('india_post'); }}
+                />
+              ) : null}
             </div>
 
             <div className="rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8">
@@ -2354,7 +2548,7 @@ function CheckoutPage() {
               <p className="mono text-[10px] uppercase tracking-[.2em] text-[#c9a15a]">Order summary</p>
               <div className="mt-5 space-y-3 text-sm">
                 <div className="flex justify-between"><span className="text-[#d9bfa9]">Subtotal</span><span className="mono">{formatPrice(subtotal)}</span></div>
-                <div className="flex justify-between"><span className="text-[#d9bfa9]">Delivery</span><span className="mono">{deliveryFee === 0 ? 'Free' : formatPrice(deliveryFee)}</span></div>
+                <div className="flex justify-between"><span className="text-[#d9bfa9]">Delivery</span><span className="mono">{shippingMethod === 'shiprocket' && !courier ? 'Choose a courier' : deliveryFee === 0 ? 'Free' : formatPrice(deliveryFee)}</span></div>
                 {PACKAGING_FEE > 0 ? <div className="flex justify-between"><span className="text-[#d9bfa9]">Packaging</span><span className="mono">{formatPrice(PACKAGING_FEE)}</span></div> : null}
               </div>
               <p className="mt-3 text-[10px] text-[#d9bfa9]/70">Hand-roasted in Mysore and shipped across India — delivery is calculated above based on your pincode.</p>
@@ -2539,6 +2733,29 @@ function Router() {
   );
 }
 
+// Floating "chat with us" button: opens WhatsApp chat with the store's WhatsApp number (the chatbot number).
+// Official WhatsApp glyph (green #25D366, white handset-in-bubble). Hidden in the admin area.
+function WhatsAppChatButton() {
+  const [location] = useLocation();
+  if (location.startsWith('/admin')) return null;
+  const href = `https://wa.me/91${CUSTOMER_CARE_WHATSAPP}?text=${encodeURIComponent('Hi Gayathri Coffee, I need some help.')}`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Chat with us on WhatsApp"
+      title="Chat with us on WhatsApp"
+      className="fixed bottom-5 right-4 z-[150] grid size-14 place-items-center rounded-full bg-[#25D366] shadow-[0_10px_30px_rgba(0,0,0,.25)] transition-transform hover:scale-105 sm:bottom-6 sm:right-6"
+      data-testid="button-whatsapp-chat"
+    >
+      <svg viewBox="0 0 24 24" width="32" height="32" fill="#fff" aria-hidden="true">
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+      </svg>
+    </a>
+  );
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -2546,6 +2763,7 @@ function App() {
         <CartProvider>
           <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
             <Router />
+            <WhatsAppChatButton />
           </WouterRouter>
         </CartProvider>
         <Toaster />

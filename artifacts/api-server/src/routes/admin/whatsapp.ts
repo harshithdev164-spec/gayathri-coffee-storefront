@@ -113,8 +113,25 @@ router.get("/whatsapp/conversations/:phone", requirePermission("whatsapp"), asyn
     .from(whatsappEventsTable)
     .where(and(eq(whatsappEventsTable.fromPhone, phone), inArray(whatsappEventsTable.type, [...THREAD_TYPES])))
     .orderBy(desc(whatsappEventsTable.createdAt))
-    .limit(150);
+    .limit(300);
   events.reverse();
+
+  // A template that failed never reached the customer, and the same template for the same order is one
+  // message however many times it was logged - show each once (the latest attempt that went through).
+  const seenTemplates = new Set<string>();
+  const shown = [...events]
+    .reverse()
+    .filter((event) => {
+      if (event.type !== "message_sent") return true;
+      if (event.status === "failed") return false;
+      if (!event.orderId) return true;
+      const key = `${event.templateName}:${event.orderId}`;
+      if (seenTemplates.has(key)) return false;
+      seenTemplates.add(key);
+      return true;
+    })
+    .reverse()
+    .slice(-150);
 
   const lastInbound = [...events].reverse().find((event) => event.type === "inbound_message");
   const win = windowFor(lastInbound ? lastInbound.createdAt : null);
@@ -133,7 +150,7 @@ router.get("/whatsapp/conversations/:phone", requirePermission("whatsapp"), asyn
     windowEndsAt: win.endsAt,
     windowMsLeft: win.msLeft,
     orders: orders.map((order) => ({ orderNumber: order.orderNumber, status: order.status, total: order.total, createdAt: order.createdAt.toISOString() })),
-    messages: events.map((event) => ({
+    messages: shown.map((event) => ({
       id: event.id,
       direction: event.type === "inbound_message" ? "in" : event.type === "handoff" ? "note" : "out",
       kind: event.type === "bot_reply" ? "bot" : event.type === "agent_reply" ? "team" : event.type === "message_sent" ? "template" : event.type === "handoff" ? "handoff" : "customer",

@@ -1,8 +1,18 @@
 import { sql } from "drizzle-orm";
 import { db, type Order, type OrderItem } from "@workspace/db";
+import { computeGst } from "./gst";
+
+// Two decimal places, so amounts like 8.330000000000002 never reach the Excel.
+const paise = (amount: number) => Math.round(amount * 100) / 100;
 
 export function shapeOrder(order: Order, items: OrderItem[]) {
+  // Same calculation the invoice uses, so the Excel the finance team gets agrees with the invoices to the paisa.
+  const gst = computeGst(order.subtotal, order.state, process.env.INVOICE_BUSINESS_STATE ?? "Karnataka");
   return {
+    taxableValue: paise(gst.taxableValue),
+    cgstAmount: gst.type === "intra" ? paise(gst.cgstAmount) : 0,
+    sgstAmount: gst.type === "intra" ? paise(gst.sgstAmount) : 0,
+    igstAmount: gst.type === "inter" ? paise(gst.igstAmount) : 0,
     id: order.id,
     orderNumber: order.orderNumber,
     invoiceNumber: order.invoiceNumber,

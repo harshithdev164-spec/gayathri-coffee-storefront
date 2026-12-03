@@ -38,6 +38,11 @@ export interface OrderWithItems {
   shiprocketShipmentId?: string | null;
   pickupScheduledFor?: string | null;
   razorpayPaymentId?: string | null;
+  /** Goods value before GST - the same split the invoice shows */
+  taxableValue: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
   createdAt: string;
   items: OrderItemOutput[];
 }

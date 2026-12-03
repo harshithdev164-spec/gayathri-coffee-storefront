@@ -26,6 +26,7 @@ const DEFAULT_RATE_TABLE: RateTier[] = [
 ];
 
 const DEFAULT_FREE_DELIVERY_THRESHOLD = 900;
+const DEFAULT_CHICORY_PRICE_PER_KG = 90;
 
 function sortedTiers(tiers: RateTier[]): RateTier[] {
   return [...tiers].sort((a, b) => a.weightGrams - b.weightGrams);
@@ -47,10 +48,14 @@ export async function readShippingSettings() {
   }
 
   const freeDeliveryThreshold = Number(byKey.get(SETTINGS_KEYS.freeDeliveryThreshold) ?? DEFAULT_FREE_DELIVERY_THRESHOLD);
-  return { indiaPostRateTable, freeDeliveryThreshold };
+  const chicory = Number(byKey.get(SETTINGS_KEYS.chicoryPricePerKg));
+  const chicoryPricePerKg = Number.isFinite(chicory) && chicory > 0 ? chicory : DEFAULT_CHICORY_PRICE_PER_KG;
+  // Off until the admin switches it on in Settings.
+  const shiprocketEnabled = byKey.get(SETTINGS_KEYS.shiprocketEnabled) === "true";
+  return { indiaPostRateTable, freeDeliveryThreshold, chicoryPricePerKg, shiprocketEnabled };
 }
 
-export async function writeShippingSettings(settings: { indiaPostRateTable: RateTier[]; freeDeliveryThreshold: number }) {
+export async function writeShippingSettings(settings: { indiaPostRateTable: RateTier[]; freeDeliveryThreshold: number; chicoryPricePerKg: number; shiprocketEnabled: boolean }) {
   const table = sortedTiers(settings.indiaPostRateTable);
   await db
     .insert(settingsTable)
@@ -60,5 +65,13 @@ export async function writeShippingSettings(settings: { indiaPostRateTable: Rate
     .insert(settingsTable)
     .values({ key: SETTINGS_KEYS.freeDeliveryThreshold, value: String(settings.freeDeliveryThreshold) })
     .onConflictDoUpdate({ target: settingsTable.key, set: { value: String(settings.freeDeliveryThreshold) } });
+  await db
+    .insert(settingsTable)
+    .values({ key: SETTINGS_KEYS.chicoryPricePerKg, value: String(settings.chicoryPricePerKg) })
+    .onConflictDoUpdate({ target: settingsTable.key, set: { value: String(settings.chicoryPricePerKg) } });
+  await db
+    .insert(settingsTable)
+    .values({ key: SETTINGS_KEYS.shiprocketEnabled, value: String(settings.shiprocketEnabled) })
+    .onConflictDoUpdate({ target: settingsTable.key, set: { value: String(settings.shiprocketEnabled) } });
   return readShippingSettings();
 }

@@ -1,7 +1,8 @@
 import type { Order, OrderItem } from "@workspace/db";
-import { db, packingRecipientsTable, whatsappEventsTable } from "@workspace/db";
+import { db, whatsappEventsTable } from "@workspace/db";
 import { logger } from "./logger";
 import { carrierName, packingLines } from "./item-format";
+import { recipientsFor, type AlertKey } from "./alert-recipients";
 
 export function isWhatsAppConfigured(): boolean {
   return Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
@@ -20,7 +21,7 @@ function normalizeIndianPhone(phone: string): string | null {
 
 // `copyCodeButton` is for Meta's authentication (login code) templates: they need the code twice -
 // once in the message body and once for the "Copy code" button.
-async function sendWhatsAppTemplate(to: string, templateName: string, bodyParams: string[], orderId?: string, copyCodeButton?: string): Promise<void> {
+export async function sendWhatsAppTemplate(to: string, templateName: string, bodyParams: string[], orderId?: string, copyCodeButton?: string): Promise<void> {
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   if (!token || !phoneNumberId) return;
@@ -130,27 +131,9 @@ export async function sendAdminOtpWhatsApp(phone: string, code: string): Promise
   }
 }
 
-type AdminTopic = "order" | "shipping" | "items";
-
-// ADMIN_WHATSAPP_NUMBERS entries look like "9141737288:order+shipping+items" or
-// "8884079777:order". A bare number (no ":topics") receives every alert.
-// "order" covers new-order and cancelled alerts; "shipping" covers shipped alerts;
-// "items" only matters while the combined order template is unapproved: it keeps
-// sending the separate item-list message as a fallback.
-function getAdminWhatsAppNumbers(topic: AdminTopic): string[] {
-  return (process.env.ADMIN_WHATSAPP_NUMBERS ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .filter((entry) => {
-      const [, topics] = entry.split(":");
-      return !topics || topics.split("+").map((t) => t.trim()).includes(topic);
-    })
-    .map((entry) => entry.split(":")[0].trim());
-}
-
-async function sendAdminTemplate(topic: AdminTopic, templateName: string, bodyParams: string[], orderId: string): Promise<void> {
-  for (const number of getAdminWhatsAppNumbers(topic)) {
+// Sends one template to every number that is set up to receive this alert (see alert-recipients.ts).
+async function sendAdminTemplate(alert: AlertKey, templateName: string, bodyParams: string[], orderId: string): Promise<void> {
+  for (const number of await recipientsFor(alert)) {
     try {
       await sendWhatsAppTemplate(number, templateName, bodyParams, orderId);
     } catch (err) {
@@ -205,33 +188,41 @@ async function sendOrderDetails(number: string, order: Order, items: OrderItem[]
 }
 
 // Falls back to the older split messages while Meta hasn't approved the combined template,
-// so admins and packers never miss an order.
+// so nobody on the list misses an order.
 export async function sendAdminNewOrderAlert(order: Order, items: OrderItem[]): Promise<void> {
   if (!isWhatsAppConfigured()) return;
   const itemsSummary = summarizeItems(items);
   const address = orderAddress(order);
 
-  for (const number of getAdminWhatsAppNumbers("order")) {
+  for (const number of await recipientsFor("new_order")) {
     try {
       await sendOrderDetails(number, order, items);
     } catch (err) {
       logger.warn({ err, orderId: order.id, number }, "Combined order template failed — falling back to split messages");
       try {
         await sendWhatsAppTemplate(number, "gc_admin_new_order_v1", [order.orderNumber, order.customerName, order.phone, `₹${order.total}`, address], order.id);
-        if (getAdminWhatsAppNumbers("items").includes(number)) {
-          await sendWhatsAppTemplate(number, "gc_packer_new_order_v1", [order.orderNumber, itemsSummary], order.id);
-        }
+        await sendWhatsAppTemplate(number, "gc_packer_new_order_v1", [order.orderNumber, itemsSummary], order.id);
       } catch (fallbackErr) {
-        logger.error({ err: fallbackErr, orderId: order.id, number }, "WhatsApp admin new-order alert failed");
+        logger.error({ err: fallbackErr, orderId: order.id, number }, "WhatsApp new-order alert failed");
       }
     }
   }
 }
 
+// Products only for the logistics/packing team: no customer name, phone, address or prices.
+// Template body (submit to Meta, category Utility, language en):
+//   New order {{1}} to pack. Courier: {{2}}. Items: {{3}}
+export const PACKING_LIST_TEMPLATE = "gc_packing_list_v1";
+
+export async function sendPackingListAlert(order: Order, items: OrderItem[]): Promise<void> {
+  if (!isWhatsAppConfigured()) return;
+  await sendAdminTemplate("packing_list", PACKING_LIST_TEMPLATE, [order.orderNumber, carrierName(order.shippingMethod), packingLines(items)], order.id);
+}
+
 export async function sendAdminOrderShippedAlert(order: Order): Promise<void> {
   if (!isWhatsAppConfigured()) return;
   await sendAdminTemplate(
-    "shipping",
+    "order_shipped",
     "gc_admin_order_shipped_v1",
     [order.orderNumber, order.customerName, order.trackingNumber ?? order.trackingUrl ?? "N/A"],
     order.id,
@@ -241,29 +232,9 @@ export async function sendAdminOrderShippedAlert(order: Order): Promise<void> {
 export async function sendAdminOrderCancelledAlert(order: Order): Promise<void> {
   if (!isWhatsAppConfigured()) return;
   await sendAdminTemplate(
-    "order",
+    "order_cancelled",
     "gc_admin_order_cancelled_v1",
     [order.orderNumber, order.customerName, `₹${order.total}`],
     order.id,
   );
-}
-
-export async function sendPackingAlert(order: Order, items: OrderItem[]): Promise<void> {
-  if (!isWhatsAppConfigured()) return;
-  const recipients = await db.select().from(packingRecipientsTable);
-  if (recipients.length === 0) return;
-
-  const itemsSummary = summarizeItems(items);
-  for (const recipient of recipients) {
-    try {
-      await sendOrderDetails(recipient.phone, order, items);
-    } catch (err) {
-      logger.warn({ err, orderId: order.id, recipient: recipient.phone }, "Combined order template failed for packer — falling back to item list");
-      try {
-        await sendWhatsAppTemplate(recipient.phone, "gc_packer_new_order_v1", [order.orderNumber, itemsSummary], order.id);
-      } catch (fallbackErr) {
-        logger.error({ err: fallbackErr, orderId: order.id, recipient: recipient.phone }, "WhatsApp packing alert failed");
-      }
-    }
-  }
 }

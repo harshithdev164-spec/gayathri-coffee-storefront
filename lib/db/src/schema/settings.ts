@@ -15,4 +15,6 @@ export type Setting = typeof settingsTable.$inferSelect;
 export const SETTINGS_KEYS = {
   indiaPostRateTable: "india_post_rate_table",
   freeDeliveryThreshold: "free_delivery_threshold",
+  chicoryPricePerKg: "chicory_price_per_kg",
+  shiprocketEnabled: "shiprocket_enabled",
 } as const;

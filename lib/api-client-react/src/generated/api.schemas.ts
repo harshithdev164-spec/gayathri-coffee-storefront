@@ -135,20 +135,40 @@ export interface IndiaPostRateQuote {
   source: IndiaPostRateQuoteSource;
 }
 
-export type ShiprocketRateQuoteSource = typeof ShiprocketRateQuoteSource[keyof typeof ShiprocketRateQuoteSource];
+export type ShiprocketCourierOptionsParcel = {
+  weightKg: number;
+  lengthCm: number;
+  breadthCm: number;
+  heightCm: number;
+};
+
+export type ShiprocketCourierOptionsCouriersItemMode = typeof ShiprocketCourierOptionsCouriersItemMode[keyof typeof ShiprocketCourierOptionsCouriersItemMode];
 
 
-export const ShiprocketRateQuoteSource = {
-  shiprocket_api: 'shiprocket_api',
-  flat_estimate: 'flat_estimate',
+export const ShiprocketCourierOptionsCouriersItemMode = {
+  air: 'air',
+  surface: 'surface',
 } as const;
 
-export interface ShiprocketRateQuote {
-  amount: number;
-  source: ShiprocketRateQuoteSource;
-  /** Estimated delivery date, as returned by Shiprocket */
+export type ShiprocketCourierOptionsCouriersItem = {
+  courierId: string;
+  name: string;
+  /** What the customer pays for shipping with this courier, in rupees */
+  rate: number;
+  /** Estimated delivery date */
   etd: string | null;
-  courierName: string | null;
+  deliveryDays: number | null;
+  rating: number | null;
+  mode: ShiprocketCourierOptionsCouriersItemMode;
+  /** The weight Shiprocket bills (the larger of actual and volumetric) */
+  chargeKg: number;
+  cheapest: boolean;
+  fastest: boolean;
+};
+
+export interface ShiprocketCourierOptions {
+  parcel: ShiprocketCourierOptionsParcel;
+  couriers: ShiprocketCourierOptionsCouriersItem[];
 }
 
 export interface RateTier {
@@ -159,18 +179,42 @@ export interface RateTier {
 export interface ShippingSettings {
   indiaPostRateTable: RateTier[];
   freeDeliveryThreshold: number;
+  /** Price of chicory per kg, used by the custom roast builder */
+  chicoryPricePerKg: number;
+  /** Whether Shiprocket courier delivery is offered at checkout (the admin on/off switch) */
+  shiprocketEnabled: boolean;
+}
+
+export type CustomRoastPricesCoffeesItem = {
+  type: string;
+  productName: string;
+  pricePerKg: number;
+};
+
+export interface CustomRoastPrices {
+  coffees: CustomRoastPricesCoffeesItem[];
+  chicoryPricePerKg: number;
 }
 
 export interface PackingRecipient {
   id: string;
   name: string;
   phone: string;
+  /** Which WhatsApp alerts this number receives (new_order, order_shipped, order_cancelled) */
+  alerts: string[];
+  /** True for numbers that also appear in the server settings. Their messages can be changed here; the choice here wins. */
+  fromServerSettings: boolean;
   createdAt: string;
 }
 
 export interface PackingRecipientInput {
   name: string;
   phone: string;
+  alerts: string[];
+}
+
+export interface PackingRecipientAlertsInput {
+  alerts: string[];
 }
 
 export type PackingRecipientList = PackingRecipient[];
@@ -190,8 +234,8 @@ export type OrderInputShippingMethod = typeof OrderInputShippingMethod[keyof typ
 
 
 export const OrderInputShippingMethod = {
-  shiprocket: 'shiprocket',
   india_post: 'india_post',
+  shiprocket: 'shiprocket',
 } as const;
 
 export interface OrderInput {
@@ -215,6 +259,9 @@ export interface OrderInput {
   packagingFee?: number;
   total: number;
   paymentMethod: string;
+  /** For Shiprocket orders - the courier the customer picked at checkout */
+  courierId?: string | null;
+  courierName?: string | null;
   /** Present when paid via Razorpay; verified server-side before the order is created */
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
@@ -261,6 +308,11 @@ export interface OrderWithItems {
   shiprocketShipmentId?: string | null;
   pickupScheduledFor?: string | null;
   razorpayPaymentId?: string | null;
+  /** Goods value before GST - the same split the invoice shows */
+  taxableValue: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
   createdAt: string;
   items: OrderItemOutput[];
 }
@@ -364,13 +416,9 @@ pincode: string;
 weightGrams: number;
 };
 
-export type GetShiprocketRateParams = {
+export type GetShiprocketCouriersParams = {
 pincode: string;
 weightGrams: number;
-/**
- * Whether the order would be paid Cash on Delivery
- */
-cod?: boolean;
 };
 
 export type AdminGetStatsParams = {

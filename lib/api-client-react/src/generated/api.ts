@@ -26,8 +26,9 @@ import type {
   AdminMe,
   AdminStatsResponse,
   ApiError,
+  CustomRoastPrices,
   GetIndiaPostRateParams,
-  GetShiprocketRateParams,
+  GetShiprocketCouriersParams,
   HealthStatus,
   IndiaPostRateQuote,
   Ok,
@@ -38,6 +39,7 @@ import type {
   OtpSentResult,
   OtpVerifyInput,
   PackingRecipient,
+  PackingRecipientAlertsInput,
   PackingRecipientDeleteResult,
   PackingRecipientInput,
   PackingRecipientList,
@@ -50,7 +52,7 @@ import type {
   RazorpayOrderRequest,
   RazorpayOrderResponse,
   ShippingSettings,
-  ShiprocketRateQuote
+  ShiprocketCourierOptions
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -1238,6 +1240,84 @@ export const useAdminDeleteProductImage = <TError = ErrorType<unknown>,
       return useMutation(getAdminDeleteProductImageMutationOptions(options));
     }
 
+export const getGetCustomRoastPricesUrl = () => {
+
+
+
+
+  return `/api/custom-roast-prices`
+}
+
+/**
+ * Worked out live from the product prices set in the admin, so the custom roast follows them
+ * @summary Per-kg prices behind the custom roast builder
+ */
+export const getCustomRoastPrices = async ( options?: Parameters<typeof customFetch>[1]): Promise<CustomRoastPrices> => {
+
+  return customFetch<CustomRoastPrices>(getGetCustomRoastPricesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCustomRoastPricesQueryKey = () => {
+    return [
+    `/api/custom-roast-prices`
+    ] as const;
+    }
+
+
+export const getGetCustomRoastPricesQueryOptions = <TData = Awaited<ReturnType<typeof getCustomRoastPrices>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCustomRoastPrices>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCustomRoastPricesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCustomRoastPrices>>> = ({ signal }) => getCustomRoastPrices({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCustomRoastPrices>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetCustomRoastPricesQueryResult = NonNullable<Awaited<ReturnType<typeof getCustomRoastPrices>>>
+export type GetCustomRoastPricesQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Per-kg prices behind the custom roast builder
+ */
+
+export function useGetCustomRoastPrices<TData = Awaited<ReturnType<typeof getCustomRoastPrices>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCustomRoastPrices>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetCustomRoastPricesQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetShippingSettingsUrl = () => {
 
 
@@ -1401,7 +1481,7 @@ export function useGetIndiaPostRate<TData = Awaited<ReturnType<typeof getIndiaPo
 
 
 
-export const getGetShiprocketRateUrl = (params: GetShiprocketRateParams,) => {
+export const getGetShiprocketCouriersUrl = (params: GetShiprocketCouriersParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -1413,16 +1493,16 @@ export const getGetShiprocketRateUrl = (params: GetShiprocketRateParams,) => {
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/shipping/shiprocket-rate?${stringifiedParams}` : `/api/shipping/shiprocket-rate`
+  return stringifiedParams.length > 0 ? `/api/shipping/shiprocket-couriers?${stringifiedParams}` : `/api/shipping/shiprocket-couriers`
 }
 
 /**
- * Uses Shiprocket's own courier serviceability/rate calculator; falls back to a flat estimate if Shiprocket isn't connected or no courier is serviceable
- * @summary Get a live Shiprocket shipping quote
+ * Live from Shiprocket for the pincode, weight and estimated parcel size. Only available while Shiprocket is switched on.
+ * @summary Courier options and prices for this parcel
  */
-export const getShiprocketRate = async (params: GetShiprocketRateParams, options?: Parameters<typeof customFetch>[1]): Promise<ShiprocketRateQuote> => {
+export const getShiprocketCouriers = async (params: GetShiprocketCouriersParams, options?: Parameters<typeof customFetch>[1]): Promise<ShiprocketCourierOptions> => {
 
-  return customFetch<ShiprocketRateQuote>(getGetShiprocketRateUrl(params),
+  return customFetch<ShiprocketCourierOptions>(getGetShiprocketCouriersUrl(params),
   {
     ...options,
     method: 'GET'
@@ -1435,45 +1515,45 @@ export const getShiprocketRate = async (params: GetShiprocketRateParams, options
 
 
 
-export const getGetShiprocketRateQueryKey = (params?: GetShiprocketRateParams,) => {
+export const getGetShiprocketCouriersQueryKey = (params?: GetShiprocketCouriersParams,) => {
     return [
-    `/api/shipping/shiprocket-rate`, ...(params ? [params] : [])
+    `/api/shipping/shiprocket-couriers`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetShiprocketRateQueryOptions = <TData = Awaited<ReturnType<typeof getShiprocketRate>>, TError = ErrorType<unknown>>(params: GetShiprocketRateParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getShiprocketRate>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetShiprocketCouriersQueryOptions = <TData = Awaited<ReturnType<typeof getShiprocketCouriers>>, TError = ErrorType<unknown>>(params: GetShiprocketCouriersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getShiprocketCouriers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetShiprocketRateQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getGetShiprocketCouriersQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getShiprocketRate>>> = ({ signal }) => getShiprocketRate(params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getShiprocketCouriers>>> = ({ signal }) => getShiprocketCouriers(params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getShiprocketRate>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getShiprocketCouriers>>, TError, TData> & { queryKey: QueryKey }
 }
 
-export type GetShiprocketRateQueryResult = NonNullable<Awaited<ReturnType<typeof getShiprocketRate>>>
-export type GetShiprocketRateQueryError = ErrorType<unknown>
+export type GetShiprocketCouriersQueryResult = NonNullable<Awaited<ReturnType<typeof getShiprocketCouriers>>>
+export type GetShiprocketCouriersQueryError = ErrorType<unknown>
 
 
 /**
- * @summary Get a live Shiprocket shipping quote
+ * @summary Courier options and prices for this parcel
  */
 
-export function useGetShiprocketRate<TData = Awaited<ReturnType<typeof getShiprocketRate>>, TError = ErrorType<unknown>>(
- params: GetShiprocketRateParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getShiprocketRate>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export function useGetShiprocketCouriers<TData = Awaited<ReturnType<typeof getShiprocketCouriers>>, TError = ErrorType<unknown>>(
+ params: GetShiprocketCouriersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getShiprocketCouriers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getGetShiprocketRateQueryOptions(params,options)
+  const queryOptions = getGetShiprocketCouriersQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -2076,7 +2156,7 @@ export const getAdminShipOrderUrl = (id: string,) => {
 }
 
 /**
- * Requires SHIPROCKET_EMAIL/SHIPROCKET_PASSWORD to be configured on the server
+ * Books the courier the customer picked at checkout
  * @summary Create a Shiprocket shipment for this order
  */
 export const adminShipOrder = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<OrderWithItems> => {
@@ -2394,6 +2474,95 @@ export const useAdminCreatePackingRecipient = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getAdminCreatePackingRecipientMutationOptions(options));
+    }
+
+export const getAdminUpdatePackingRecipientUrl = (id: string,) => {
+
+
+
+
+  return `/api/admin/packing-recipients/${id}`
+}
+
+/**
+ * @summary Change which alerts a WhatsApp number receives
+ */
+export const adminUpdatePackingRecipient = async (id: string,
+    packingRecipientAlertsInput: PackingRecipientAlertsInput, options?: Parameters<typeof customFetch>[1]): Promise<PackingRecipient> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<PackingRecipient>(getAdminUpdatePackingRecipientUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(packingRecipientAlertsInput)
+  }
+);}
+
+
+
+
+
+export const getAdminUpdatePackingRecipientMutationKey = () => ['adminUpdatePackingRecipient'] as const;
+
+export const getAdminUpdatePackingRecipientMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminUpdatePackingRecipient>>, TError,AdminUpdatePackingRecipientMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof adminUpdatePackingRecipient>>, TError,AdminUpdatePackingRecipientMutationVariables, TContext> => {
+
+const mutationKey = getAdminUpdatePackingRecipientMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminUpdatePackingRecipient>>, AdminUpdatePackingRecipientMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  adminUpdatePackingRecipient(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AdminUpdatePackingRecipientMutationResult = NonNullable<Awaited<ReturnType<typeof adminUpdatePackingRecipient>>>
+    export type AdminUpdatePackingRecipientMutationBody = BodyType<PackingRecipientAlertsInput>
+    export type AdminUpdatePackingRecipientMutationError = ErrorType<unknown>
+    export type AdminUpdatePackingRecipientMutationVariables = {id: string;data: BodyType<PackingRecipientAlertsInput>}
+
+    /**
+ * @summary Change which alerts a WhatsApp number receives
+ */
+export const useAdminUpdatePackingRecipient = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminUpdatePackingRecipient>>, TError,AdminUpdatePackingRecipientMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof adminUpdatePackingRecipient>>,
+        TError,
+        AdminUpdatePackingRecipientMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAdminUpdatePackingRecipientMutationOptions(options));
     }
 
 export const getAdminDeletePackingRecipientUrl = (id: string,) => {

@@ -5,6 +5,7 @@ import { createRazorpayOrder, getRazorpayKeyId, isRazorpayConfigured } from "../
 import { nextOrderNumber } from "../lib/order-shape";
 import { CheckoutPayload } from "../lib/order-create";
 import { logger } from "../lib/logger";
+import { checkShiprocketChoice } from "../lib/shiprocket-quote";
 
 const router: IRouter = Router();
 
@@ -42,6 +43,14 @@ router.post("/payment/razorpay-order", async (req, res) => {
     return;
   }
 
+  if (payload) {
+    const problem = await checkShiprocketChoice(payload);
+    if (problem) {
+      res.status(409).json({ error: problem });
+      return;
+    }
+  }
+
   try {
     // The order number is reserved now so it shows against the payment in the Razorpay dashboard.
     const orderNumber = await nextOrderNumber();
@@ -51,7 +60,7 @@ router.post("/payment/razorpay-order", async (req, res) => {
           customer: note(payload.customerName),
           phone: note(payload.phone),
           email: note(payload.email ?? ""),
-          delivery: payload.shippingMethod === "india_post" ? "India Post" : "Shiprocket",
+          delivery: payload.shippingMethod === "shiprocket" ? `Courier - ${payload.courierName ?? "Shiprocket"}` : "India Post",
           ship_to: note(`${payload.address}, ${payload.city} ${payload.pincode}`),
           items: note(payload.items.map((item) => `${item.quantity}x ${item.name}`).join("; ")),
         }

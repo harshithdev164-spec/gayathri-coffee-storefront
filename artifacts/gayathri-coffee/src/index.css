@@ -247,3 +247,12 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* Admin on a phone: iOS Safari zooms the whole page when a field with text smaller than 16px is tapped. */
+@media (max-width: 639px) {
+  .admin-root input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  .admin-root select,
+  .admin-root textarea {
+    font-size: 16px;
+  }
+}

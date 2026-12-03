@@ -29,6 +29,9 @@ export interface OrderInput {
   packagingFee?: number;
   total: number;
   paymentMethod: string;
+  /** For Shiprocket orders - the courier the customer picked at checkout */
+  courierId?: string | null;
+  courierName?: string | null;
   /** Present when paid via Razorpay; verified server-side before the order is created */
   razorpayOrderId?: string;
   razorpayPaymentId?: string;

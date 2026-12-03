@@ -75,6 +75,75 @@ export async function getShiprocketWalletBalance(): Promise<number> {
   return balance;
 }
 
+// Estimated parcel for an order of this weight. Coffee is packed in pouches inside a box, so the size grows with
+// the weight. The same size is used for the price quote and for the booking, so what the customer is charged
+// matches what Shiprocket bills. Adjust these if your real boxes are different.
+export type Parcel = { weightKg: number; lengthCm: number; breadthCm: number; heightCm: number };
+const PARCEL_SIZES: { upToKg: number; l: number; b: number; h: number }[] = [
+  { upToKg: 0.5, l: 20, b: 15, h: 8 },
+  { upToKg: 1, l: 24, b: 18, h: 10 },
+  { upToKg: 1.5, l: 28, b: 20, h: 12 },
+  { upToKg: 2, l: 30, b: 22, h: 14 },
+  { upToKg: 3, l: 34, b: 24, h: 16 },
+  { upToKg: 5, l: 40, b: 28, h: 18 },
+];
+
+export function parcelFor(weightGrams: number): Parcel {
+  const weightKg = Math.max(Math.round(weightGrams) / 1000, 0.5);
+  const size = PARCEL_SIZES.find((s) => weightKg <= s.upToKg);
+  if (size) return { weightKg, lengthCm: size.l, breadthCm: size.b, heightCm: size.h };
+  // Heavier orders: a larger box whose volume weight stays close to the real weight.
+  return { weightKg, lengthCm: 45, breadthCm: 32, heightCm: Math.ceil((weightKg * 5000) / (45 * 32)) };
+}
+
+export type CourierOption = {
+  courierId: string;
+  name: string;
+  rate: number;
+  etd: string | null;
+  deliveryDays: number | null;
+  rating: number | null;
+  mode: "air" | "surface";
+  chargeKg: number;
+};
+
+// Every courier that can take this parcel to this pincode, cheapest first, with what each one would charge.
+export async function getShiprocketCouriers(deliveryPincode: string, weightGrams: number, declaredValue = 1000): Promise<{ parcel: Parcel; couriers: CourierOption[] }> {
+  const pickupPincode = (await getPickupLocation().catch(() => null))?.pincode ?? process.env.SHIPROCKET_PICKUP_PINCODE;
+  if (!pickupPincode) throw new Error("No Shiprocket pickup address found.");
+
+  const parcel = parcelFor(weightGrams);
+  const token = await getShiprocketToken();
+  const params = new URLSearchParams({
+    pickup_postcode: pickupPincode,
+    delivery_postcode: deliveryPincode,
+    weight: String(parcel.weightKg),
+    length: String(parcel.lengthCm),
+    breadth: String(parcel.breadthCm),
+    height: String(parcel.heightCm),
+    declared_value: String(Math.max(Math.round(declaredValue), 1)),
+    cod: "0",
+  });
+  const res = await fetch(`${SHIPROCKET_BASE}/courier/serviceability/?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await res.json().catch(() => ({}))) as {
+    data?: { available_courier_companies?: { courier_company_id: number; courier_name?: string; rate: number; etd?: string; estimated_delivery_days?: string | number; rating?: number; is_surface?: boolean; charge_weight?: number; blocked?: number }[] };
+  };
+  const found = (data.data?.available_courier_companies ?? []).filter((c) => !c.blocked && Number.isFinite(c.rate));
+  const couriers: CourierOption[] = found
+    .map((c) => ({
+      courierId: String(c.courier_company_id),
+      name: c.courier_name ?? `Courier ${c.courier_company_id}`,
+      rate: Math.ceil(c.rate),
+      etd: c.etd ?? null,
+      deliveryDays: c.estimated_delivery_days !== undefined && c.estimated_delivery_days !== "" ? Number(c.estimated_delivery_days) || null : null,
+      rating: typeof c.rating === "number" ? c.rating : null,
+      mode: c.is_surface ? ("surface" as const) : ("air" as const),
+      chargeKg: Number(c.charge_weight) || parcel.weightKg,
+    }))
+    .sort((a, b) => a.rate - b.rate);
+  return { parcel, couriers };
+}
+
 export type ShiprocketRateQuote = { amount: number; etd: string | null; courierName: string | null };
 
 // This is Shiprocket's own shipping calculator: given a pickup/delivery pincode
@@ -146,6 +215,7 @@ export async function createShiprocketShipment(order: ShiprocketOrderInput): Pro
   const lastName = rest.join(" ") || ".";
   const hasSeparateBilling = Boolean(order.billingAddress);
   const pickup = await getPickupLocation();
+  const parcel = parcelFor(Math.round((order.weightKg ?? 0) * 1000));
   // Shiprocket wants a bare 10-digit mobile number — strip +91 / spaces / dashes.
   const phone = order.phone.replace(/\D/g, "").slice(-10);
   // Address lines must be at least 3 characters; very long item names are rejected.
@@ -190,10 +260,10 @@ export async function createShiprocketShipment(order: ShiprocketOrderInput): Pro
       })),
       payment_method: order.cod ? "COD" : "Prepaid",
       sub_total: order.total,
-      length: 10,
-      breadth: 10,
-      height: 10,
-      weight: Math.max(order.weightKg ?? 0, 0.5),
+      length: parcel.lengthCm,
+      breadth: parcel.breadthCm,
+      height: parcel.heightCm,
+      weight: parcel.weightKg,
     }),
   });
 
@@ -237,13 +307,13 @@ export type AwbAssignment = { awbCode: string; courierName: string | null };
 
 // Picks Shiprocket's recommended courier for the shipment and generates its AWB.
 // This is the step that actually books the shipment (and debits freight from the wallet).
-export async function assignShiprocketAwb(shipmentId: string): Promise<AwbAssignment> {
+export async function assignShiprocketAwb(shipmentId: string, courierId?: string | null): Promise<AwbAssignment> {
   const data = await shiprocketPost<{
     awb_assign_status?: number;
     message?: string;
     status_code?: number;
     response?: { data?: { awb_code?: string; courier_name?: string; awb_assign_error?: string }; message?: string };
-  }>("/courier/assign/awb", { shipment_id: shipmentId }, "Shiprocket AWB assignment failed");
+  }>("/courier/assign/awb", { shipment_id: shipmentId, ...(courierId ? { courier_id: courierId } : {}) }, "Shiprocket AWB assignment failed");
 
   const awb = data.response?.data?.awb_code;
   if (!awb) {
