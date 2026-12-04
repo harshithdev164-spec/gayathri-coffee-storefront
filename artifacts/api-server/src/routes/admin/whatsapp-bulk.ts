@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import { desc, ne } from "drizzle-orm";
+import { desc, notInArray } from "drizzle-orm";
 import { db, ordersTable } from "@workspace/db";
 import { requireAdmin, requirePermission } from "../../middlewares/require-admin";
 import { isWhatsAppConfigured, sendWhatsAppTemplate } from "../../lib/whatsapp";
@@ -143,7 +143,7 @@ router.get("/whatsapp/bulk/customers", requirePermission("whatsapp"), async (_re
   const orders = await db
     .select({ name: ordersTable.customerName, phone: ordersTable.phone, city: ordersTable.city, state: ordersTable.state, total: ordersTable.total, createdAt: ordersTable.createdAt, source: ordersTable.source })
     .from(ordersTable)
-    .where(ne(ordersTable.status, "cancelled"))
+    .where(notInArray(ordersTable.status, ["cancelled", "draft"]))
     .orderBy(desc(ordersTable.createdAt));
 
   const byPhone = new Map<string, { phone: string; name: string; city: string; state: string | null; orders: number; spent: number; lastOrderAt: string; firstOrderAt: string }>();

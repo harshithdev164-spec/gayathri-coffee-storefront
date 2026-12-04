@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
   orderItemsTable,
@@ -178,7 +178,7 @@ async function trackByMobile(from: string, mobile: string, wantsHuman: boolean):
     const orders = await db
       .select()
       .from(ordersTable)
-      .where(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${mobile}`)
+      .where(and(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${mobile}`, ne(ordersTable.status, "draft")))
       .orderBy(desc(ordersTable.createdAt))
       .limit(3);
     if (orders.length === 0) return trackBySender(from, wantsHuman);
@@ -192,7 +192,7 @@ async function trackByMobile(from: string, mobile: string, wantsHuman: boolean):
   const orders = await db
     .select()
     .from(ordersTable)
-    .where(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${mobile}`)
+    .where(and(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${mobile}`, ne(ordersTable.status, "draft")))
     .orderBy(desc(ordersTable.createdAt))
     .limit(3);
   if (orders.length === 0) {
@@ -270,7 +270,7 @@ async function sendersOrders(from: string): Promise<Order[]> {
   return db
     .select()
     .from(ordersTable)
-    .where(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${last10(from)}`)
+    .where(and(sql`right(regexp_replace(${ordersTable.phone}, '\D', '', 'g'), 10) = ${last10(from)}`, ne(ordersTable.status, "draft")))
     .orderBy(desc(ordersTable.createdAt))
     .limit(3);
 }

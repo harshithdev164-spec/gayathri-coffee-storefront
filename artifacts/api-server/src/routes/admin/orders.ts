@@ -4,12 +4,12 @@ import { desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, ordersTable, orderItemsTable, pendingCheckoutsTable } from "@workspace/db";
 import { AdminListOrdersResponse, AdminUpdateOrderBody, AdminUpdateOrderResponse, AdminShipOrderResponse } from "@workspace/api-zod";
 import { requireAdmin, requirePermission } from "../../middlewares/require-admin";
-import { shapeOrder, nextOrderIdentifiers } from "../../lib/order-shape";
+import { shapeOrder, nextOrderIdentifiers, nextOrderNumber, nextInvoiceNumber } from "../../lib/order-shape";
 import { sendNotifications } from "../../lib/notify";
 import { sendOrderConfirmationEmail } from "../../lib/email";
 import { sendOrderConfirmedWhatsApp } from "../../lib/whatsapp";
 import { generateInvoicePdf } from "../../lib/invoice";
-import { updateOrderStatus } from "../../lib/order-transitions";
+import { leavesDraft, updateOrderStatus } from "../../lib/order-transitions";
 import { indiaPostTrackingUrl } from "../../lib/india-post";
 import { getShiprocketLabelUrl, getShiprocketWalletBalance, isShiprocketConfigured } from "../../lib/shiprocket";
 import { shipOrderViaShiprocket } from "../../lib/shiprocket-ship";
@@ -83,6 +83,10 @@ router.get("/orders/:id/invoice", requirePermission("orders.invoice"), async (re
     res.status(404).json({ error: "Order not found" });
     return;
   }
+  if (order.status === "draft" || !order.invoiceNumber) {
+    res.status(400).json({ error: "This order is still a draft. Finish it once payment is received, and the bill is created then." });
+    return;
+  }
   const items = await db.select().from(orderItemsTable).where(eq(orderItemsTable.orderId, id));
 
   const copies = parseCopies(req.query.copies);
@@ -121,7 +125,8 @@ const ManualOrderBody = z.object({
   packagingFee: z.number().int().min(0).default(0),
   paymentMethod: z.string().trim().min(1).max(60),
   paymentStatus: z.enum(["paid", "pending"]).default("paid"),
-  status: z.enum(["pending", "confirmed", "shipped", "delivered"]).default("delivered"),
+  // "draft" = filled in but waiting for payment: no bill number, not counted as a sale, nothing sent.
+  status: z.enum(["draft", "pending", "confirmed", "shipped", "delivered"]).default("delivered"),
   notes: z.string().trim().max(1000).nullish(),
   channel: z.string().trim().max(80).nullish(),
   // Lets a past sale be recorded on the day it happened (YYYY-MM-DD).
@@ -145,11 +150,14 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
 
   // Today's date keeps the real time; a past date is stamped at midday so it sorts sensibly.
   const createdAt = input.orderDate ? new Date(`${input.orderDate}T12:00:00+05:30`) : undefined;
+  // A draft gets an order number now, but its bill number only once it is finished (see leavesDraft).
+  const isDraft = input.status === "draft";
+  const identifiers = isDraft ? { orderNumber: await nextOrderNumber(), invoiceNumber: null } : await nextOrderIdentifiers();
 
   const [order] = await db
     .insert(ordersTable)
     .values({
-      ...(await nextOrderIdentifiers()),
+      ...identifiers,
       customerName: input.customerName,
       phone: input.phone,
       email: input.email ?? null,
@@ -168,7 +176,7 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
       packagingFee: input.packagingFee,
       total,
       paymentMethod: input.paymentMethod,
-      paymentStatus: input.paymentStatus,
+      paymentStatus: isDraft ? "pending" : input.paymentStatus,
       status: input.status,
       source: "offline",
       ...(createdAt ? { createdAt } : {}),
@@ -193,14 +201,15 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
     .returning();
 
   // Opt-in: the customer is standing in the shop or chatting with us already, so nothing is sent unless asked.
-  if (input.notifyCustomer) {
+  // Never for a draft - the customer hasn't paid yet.
+  if (input.notifyCustomer && !isDraft) {
     await sendNotifications(`offline order ${order.orderNumber}`, [
       sendOrderConfirmationEmail(order, savedItems),
       sendOrderConfirmedWhatsApp(order),
     ]);
   }
 
-  await audit(res, "order.created", order.orderNumber, `offline order, total Rs ${order.total}`);
+  await audit(res, "order.created", order.orderNumber, `${isDraft ? "draft" : "offline"} order, total Rs ${order.total}`);
   res.status(201).json(shapeOrder(order, savedItems));
 });
 
@@ -232,6 +241,10 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
   const noteParts = [input.channel ? `Offline order — ${input.channel}` : "Offline order", input.notes].filter(Boolean);
   const createdAt = offline && input.orderDate ? new Date(`${input.orderDate}T12:00:00+05:30`) : undefined;
   const hasBilling = Boolean(input.billingAddress);
+  // Finishing a draft (payment received): it gets its bill number now. A draft still being edited keeps payment pending.
+  const finishingDraft = offline && leavesDraft(existing, input.status);
+  const stillDraft = offline && input.status === "draft";
+  const invoicePatch = finishingDraft ? { invoiceNumber: await nextInvoiceNumber() } : {};
 
   const { order, savedItems } = await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -254,7 +267,8 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
         shippingFee: input.shippingFee,
         packagingFee: input.packagingFee,
         total,
-        ...(offline ? { paymentMethod: input.paymentMethod, paymentStatus: input.paymentStatus, status: input.status } : {}),
+        ...(offline ? { paymentMethod: input.paymentMethod, paymentStatus: stillDraft ? "pending" : input.paymentStatus, status: input.status } : {}),
+        ...invoicePatch,
         ...(createdAt ? { createdAt } : {}),
       })
       .where(eq(ordersTable.id, existing.id))
@@ -279,7 +293,9 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
     return;
   }
 
-  await audit(res, "order.edited", order.orderNumber, `${order.source} order edited, total Rs ${existing.total} -> Rs ${order.total}`);
+  await audit(res, "order.edited", order.orderNumber, finishingDraft
+    ? `draft finished (bill ${order.invoiceNumber}), total Rs ${order.total}`
+    : `${order.source} order edited, total Rs ${existing.total} -> Rs ${order.total}`);
   res.json(shapeOrder(order, savedItems));
 });
 

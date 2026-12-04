@@ -40,7 +40,8 @@ export interface AdminMe {
 }
 
 export interface OtpRequestInput {
-  email: string;
+  /** The admin's or team member's WhatsApp mobile number */
+  phone: string;
 }
 
 export interface OtpSentResult {
@@ -48,7 +49,7 @@ export interface OtpSentResult {
 }
 
 export interface OtpVerifyInput {
-  email: string;
+  phone: string;
   code: string;
 }
 

@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { TypeAhead } from './components/type-ahead';
 import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
 import { usePlaceSearch } from './place-search';
-import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users, Menu } from 'lucide-react';
+import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users, UserRound, Menu } from 'lucide-react';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -79,10 +79,11 @@ function useCan() {
   return (...anyOf: string[]) => anyOf.some((permission) => perms.includes(permission));
 }
 
-type AdminTab = 'products' | 'orders' | 'whatsapp' | 'analytics' | 'settings' | 'team';
+type AdminTab = 'products' | 'orders' | 'users' | 'whatsapp' | 'analytics' | 'settings' | 'team';
 
 const ALL_TABS: { id: AdminTab; label: string; icon: typeof Package; needs: string[] }[] = [
   { id: 'orders', label: 'Orders', icon: Truck, needs: ['orders.view'] },
+  { id: 'users', label: 'Users', icon: UserRound, needs: ['orders.view'] },
   { id: 'products', label: 'Products', icon: Package, needs: ['products'] },
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, needs: ['whatsapp'] },
   { id: 'analytics', label: 'Analytics', icon: BarChart3, needs: ['analytics'] },
@@ -200,6 +201,7 @@ export function AdminLoginPage() {
   const [method, setMethod] = useState<LoginMethod>('password');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otpPhone, setOtpPhone] = useState('');
   const [otpStage, setOtpStage] = useState<OtpStage>('request');
   const [code, setCode] = useState('');
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
@@ -216,7 +218,7 @@ export function AdminLoginPage() {
     mutation: {
       onSuccess: (data) => {
         setOtpStage('verify');
-        setOtpNotice(data.sent ? 'Code sent — check WhatsApp.' : "Couldn't send a code to that account. Try password sign-in instead.");
+        setOtpNotice(data.sent ? 'Code sent — check WhatsApp.' : "Couldn't send a code. Check the number is saved on your admin account, or use password sign-in.");
       },
     },
   });
@@ -301,21 +303,25 @@ export function AdminLoginPage() {
               className="mt-6 space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                requestOtp.mutate({ data: { email } });
+                requestOtp.mutate({ data: { phone: otpPhone } });
               }}
             >
               <label className="block">
-                <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Email</span>
+                <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Mobile number</span>
                 <input
-                  type="email"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   required
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none"
-                  data-testid="input-admin-otp-email"
+                  value={otpPhone}
+                  onChange={(event) => setOtpPhone(event.target.value)}
+                  placeholder="10-digit WhatsApp number"
+                  className="mt-2 w-full border-b border-[#decdb9] bg-transparent py-2 text-sm text-[#67232d] outline-none placeholder:text-[#c3ab93]"
+                  data-testid="input-admin-otp-phone"
                 />
               </label>
-              <p className="text-xs text-[#9a7564]">We'll send a 6-digit code to the admin WhatsApp number on file.</p>
+              {requestOtp.isError ? <p className="text-xs text-[#b83a36]">{requestOtp.error instanceof Error ? requestOtp.error.message : "Couldn't send the code."}</p> : null}
+              <p className="text-xs text-[#9a7564]">We'll send a 6-digit code on WhatsApp to this number, if it belongs to an admin or team member.</p>
               <button
                 type="submit"
                 disabled={requestOtp.isPending}
@@ -330,7 +336,7 @@ export function AdminLoginPage() {
               className="mt-6 space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                verifyOtp.mutate({ data: { email, code } });
+                verifyOtp.mutate({ data: { phone: otpPhone, code } });
               }}
             >
               {otpNotice ? <p className="text-xs text-[#9a7564]">{otpNotice}</p> : null}
@@ -363,7 +369,7 @@ export function AdminLoginPage() {
                 className="w-full text-center text-xs font-semibold uppercase tracking-[.1em] text-[#9a7564]"
                 data-testid="button-otp-back"
               >
-                Use a different email / resend
+                Use a different number / resend
               </button>
             </form>
           )}
@@ -782,6 +788,7 @@ function ProductsTab() {
 const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
 
 const STATUS_STYLES: Record<string, string> = {
+  draft: 'border border-dashed border-[#9a7564] bg-[#f8f1e8] text-[#775e53]',
   pending: 'bg-[#c9a15a]/20 text-[#8a5a2b]',
   confirmed: 'bg-[#3f8f5f]/15 text-[#2f6b46]',
   shipped: 'bg-[#67232d]/10 text-[#67232d]',
@@ -989,7 +996,13 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
             <p className="mt-2 text-xs text-[#9a7564]">Paid via {order.paymentMethod}</p>
           </div>
 
-          {canShip ? (
+          {order.status === 'draft' ? (
+          // A draft has no bill yet and must not be shipped - it is finished from "Edit order" once paid.
+          <div className="mt-4 rounded-xl border border-dashed border-[#9a7564] bg-[#f8f1e8] p-4" data-testid="card-order-draft">
+            <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Draft — waiting for payment</p>
+            <p className="mt-2 text-xs text-[#775e53]">This order has no bill number yet and isn't counted in sales. When the payment comes in, open <span className="font-semibold">Edit order</span> and press <span className="font-semibold">Payment received — finish order</span>. It then gets its bill number and invoice and can be shipped like any other order.</p>
+          </div>
+          ) : canShip ? (
           <div className="mt-4 rounded-xl border border-[#decdb9] bg-white p-4">
             <div className="flex items-center justify-between">
               <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Fulfillment</p>
@@ -1172,58 +1185,55 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
   );
 }
 
-// The finance team's sheet. Column order: order no., bill no., date and customer first, then the tracking ID, then the
-// tax split (SGST, CGST, and IGST for orders outside the state), then the money columns and everything else.
+// The finance team's sheet, in the exact column order they use (two columns are both headed "Items":
+// the first is the item list, the second the number of items). Weight is in kg.
 // The tax amounts come from the server using the same maths as the invoice, so the sheet agrees with the bills.
-function exportOrdersToExcel(orders: OrderWithItems[], fileSuffix?: string) {
-  const rows = orders.map((order) => ({
-    'Order #': order.orderNumber,
-    'Bill no.': order.invoiceNumber ?? '',
-    Date: new Date(order.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
-    Customer: order.customerName,
-    'Tracking ID': order.trackingNumber ?? '',
-    SGST: order.sgstAmount,
-    CGST: order.cgstAmount,
-    IGST: order.igstAmount,
-    'Taxable value': order.taxableValue,
-    'Shipping charge': order.shippingFee,
-    'Packaging charge': order.packagingFee ?? 0,
-    'Invoice total': order.total,
-    'Weight (kg)': kg(orderWeightGrams(order)),
-    'Payment method': order.paymentMethod,
-    'Payment status': order.paymentStatus,
-    'Razorpay payment ID': order.razorpayPaymentId ?? '',
-    Items: order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
-    'Delivery via': carrierLabel(order.shippingMethod),
-    Courier: order.courierName ?? '',
-    Source: order.source === 'offline' ? 'Offline' : 'Website',
-    Phone: order.phone,
-    Email: order.email ?? '',
-    'Ship to - address': order.address,
-    'Ship to - city': order.city,
-    'Ship to - state': order.state ?? '',
-    'Ship to - pincode': order.pincode,
-    'Bill to - address': order.billingAddress ?? '',
-    'Bill to - city': order.billingCity ?? '',
-    'Bill to - state': order.billingState ?? '',
-    'Bill to - pincode': order.billingPincode ?? '',
-  }));
+type ExportColumn = { header: string; width: number; money?: boolean; value: (order: OrderWithItems) => string | number };
+const EXPORT_COLUMNS: ExportColumn[] = [
+  { header: 'Order No.', width: 10, value: (o) => o.orderNumber },
+  { header: 'Bill no.', width: 10, value: (o) => o.invoiceNumber ?? '' },
+  { header: 'Date', width: 12, value: (o) => new Date(o.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) },
+  { header: 'Weight', width: 9, value: (o) => kg(orderWeightGrams(o)) },
+  { header: 'Taxable value', width: 13, money: true, value: (o) => o.taxableValue },
+  { header: 'CGST', width: 10, money: true, value: (o) => o.cgstAmount },
+  { header: 'SGST', width: 10, money: true, value: (o) => o.sgstAmount },
+  { header: 'IGST', width: 10, money: true, value: (o) => o.igstAmount },
+  { header: 'Shipping charge', width: 14, money: true, value: (o) => o.shippingFee },
+  { header: 'Packaging charge', width: 15, money: true, value: (o) => o.packagingFee ?? 0 },
+  { header: 'Invoice total', width: 13, money: true, value: (o) => o.total },
+  { header: 'Items', width: 60, value: (o) => o.items.map((item) => `${item.quantity}x ${item.name}`).join(', ') },
+  { header: 'Customer', width: 24, value: (o) => o.customerName },
+  { header: 'Tracking ID', width: 18, value: (o) => o.trackingNumber ?? '' },
+  { header: 'Payment method', width: 15, value: (o) => o.paymentMethod },
+  { header: 'Payment status', width: 14, value: (o) => o.paymentStatus },
+  { header: 'Razorpay payment ID', width: 22, value: (o) => o.razorpayPaymentId ?? '' },
+  { header: 'Items', width: 7, value: (o) => o.items.reduce((count, item) => count + item.quantity, 0) },
+  { header: 'Delivery via', width: 12, value: (o) => carrierLabel(o.shippingMethod) },
+  { header: 'Courier', width: 18, value: (o) => o.courierName ?? '' },
+  { header: 'Source', width: 10, value: (o) => (o.source === 'offline' ? 'Offline' : 'Website') },
+  { header: 'Phone', width: 15, value: (o) => o.phone },
+  { header: 'Email', width: 26, value: (o) => o.email ?? '' },
+  { header: 'Ship to - address', width: 40, value: (o) => o.address },
+  { header: 'Ship to - city', width: 16, value: (o) => o.city },
+  { header: 'Ship to - state', width: 16, value: (o) => o.state ?? '' },
+  { header: 'Ship to - pincode', width: 11, value: (o) => o.pincode },
+  { header: 'Bill to - address', width: 40, value: (o) => o.billingAddress ?? '' },
+  { header: 'Bill to - city', width: 16, value: (o) => o.billingCity ?? '' },
+  { header: 'Bill to - state', width: 16, value: (o) => o.billingState ?? '' },
+  { header: 'Bill to - pincode', width: 11, value: (o) => o.billingPincode ?? '' },
+];
 
-  const worksheet = XLSX.utils.json_to_sheet(rows);
+function exportOrdersToExcel(orders: OrderWithItems[], fileSuffix?: string) {
+  // Built row by row (not from objects) because two columns share the header "Items".
+  const worksheet = XLSX.utils.aoa_to_sheet([
+    EXPORT_COLUMNS.map((column) => column.header),
+    ...orders.map((order) => EXPORT_COLUMNS.map((column) => column.value(order))),
+  ]);
   // Readable column widths (characters), and money columns formatted with two decimals.
-  const widths: Record<string, number> = {
-    'Order #': 10, 'Bill no.': 10, Date: 12, Customer: 24, 'Tracking ID': 18, SGST: 10, CGST: 10, IGST: 10, 'Taxable value': 13,
-    'Shipping charge': 14, 'Packaging charge': 15, 'Invoice total': 13, 'Weight (kg)': 12, 'Payment method': 15, 'Payment status': 14,
-    'Razorpay payment ID': 22, Items: 60, 'Delivery via': 12, Courier: 18, Source: 10, Phone: 15, Email: 26,
-    'Ship to - address': 40, 'Ship to - city': 16, 'Ship to - state': 16, 'Ship to - pincode': 11,
-    'Bill to - address': 40, 'Bill to - city': 16, 'Bill to - state': 16, 'Bill to - pincode': 11,
-  };
-  const headers = rows[0] ? Object.keys(rows[0]) : [];
-  worksheet['!cols'] = headers.map((h) => ({ wch: widths[h] ?? 14 }));
-  const moneyColumns = new Set(['SGST', 'CGST', 'IGST', 'Taxable value', 'Shipping charge', 'Packaging charge', 'Invoice total']);
-  headers.forEach((h, c) => {
-    if (!moneyColumns.has(h)) return;
-    for (let r = 1; r <= rows.length; r++) {
+  worksheet['!cols'] = EXPORT_COLUMNS.map((column) => ({ wch: column.width }));
+  EXPORT_COLUMNS.forEach((column, c) => {
+    if (!column.money) return;
+    for (let r = 1; r <= orders.length; r++) {
       const cell = worksheet[XLSX.utils.encode_cell({ r, c })];
       if (cell) cell.z = '#,##0.00';
     }
@@ -1404,6 +1414,117 @@ type ChatThread = {
   orders: { orderNumber: string; status: string; total: number; createdAt: string }[];
   messages: ChatMessage[];
 };
+
+// ------------------------------------------------------------------ Users (customers)
+type CustomerRow = { phone: string; name: string; email: string | null; city: string; state: string | null; orders: number; spent: number; firstOrderAt: string; lastOrderAt: string; website: number; offline: number; hasAccount: boolean; lastLoginAt: string | null };
+type CustomerSort = 'recent' | 'spent' | 'orders' | 'name';
+
+// Everyone who has ordered, one row per mobile number. "My orders" shows whether they have signed in to
+// the website with a WhatsApp code to see their orders.
+function CustomersTab() {
+  const { data: customers, isLoading, error } = useQuery({
+    queryKey: ['admin-customers'],
+    queryFn: async () => {
+      const res = await fetch('/api/admin/customers', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error ?? 'Could not load customers.');
+      return data as CustomerRow[];
+    },
+  });
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<CustomerSort>('recent');
+  const [onlyAccounts, setOnlyAccounts] = useState(false);
+
+  const q = search.trim().toLowerCase();
+  const rows = (customers ?? [])
+    .filter((c) => !onlyAccounts || c.hasAccount)
+    .filter((c) => !q || [c.name, c.phone, c.email, c.city, c.state].some((v) => v?.toLowerCase().includes(q)))
+    .sort((a, b) =>
+      sort === 'spent' ? b.spent - a.spent
+      : sort === 'orders' ? b.orders - a.orders
+      : sort === 'name' ? a.name.localeCompare(b.name)
+      : b.lastOrderAt.localeCompare(a.lastOrderAt));
+  const withAccount = (customers ?? []).filter((c) => c.hasAccount).length;
+  const repeat = (customers ?? []).filter((c) => c.orders > 1).length;
+  const date = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+
+  const exportCustomers = () => {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['Name', 'Phone', 'Email', 'City', 'State', 'Orders', 'Website orders', 'Offline orders', 'Total spent', 'First order', 'Last order', 'Signed in to My orders', 'Last sign-in'],
+      ...rows.map((c) => [c.name, c.phone, c.email ?? '', c.city, c.state ?? '', c.orders, c.website, c.offline, c.spent, date(c.firstOrderAt), date(c.lastOrderAt), c.hasAccount ? 'Yes' : 'No', c.lastLoginAt ? date(c.lastLoginAt) : '']),
+    ]);
+    sheet['!cols'] = [24, 13, 26, 16, 16, 8, 14, 14, 12, 13, 13, 20, 13].map((wch) => ({ wch }));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'Customers');
+    XLSX.writeFile(book, `gayathri-coffee-customers-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  const stat = (label: string, value: string | number) => (
+    <div className="rounded-xl border border-[#decdb9] bg-white px-4 py-3">
+      <p className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">{label}</p>
+      <p className="serif mt-1 text-2xl text-[#67232d]">{value}</p>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-8" data-testid="tab-users">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="serif text-2xl text-[#67232d]">Users</h2>
+          <p className="mt-1 text-xs text-[#9a7564]">Every customer who has ordered, by mobile number. Customers sign in to <span className="font-semibold">My orders</span> on the website with a WhatsApp code to see their orders, tracking and invoices.</p>
+        </div>
+        <button type="button" onClick={exportCustomers} disabled={!rows.length} className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] hover:border-[#c9a15a] disabled:opacity-50" data-testid="button-export-customers">Export</button>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stat('Customers', customers?.length ?? '–')}
+        {stat('Repeat customers', customers ? repeat : '–')}
+        {stat('Signed in to My orders', customers ? withAccount : '–')}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, phone, email, city" className="min-w-[200px] flex-1 rounded-full border border-[#decdb9] bg-white px-4 py-2 text-sm outline-none focus:border-[#c9a15a]" data-testid="input-search-customers" />
+        <select value={sort} onChange={(e) => setSort(e.target.value as CustomerSort)} className="rounded-full border border-[#decdb9] bg-white px-3 py-2 text-xs text-[#67232d] outline-none">
+          <option value="recent">Latest order first</option>
+          <option value="spent">Highest spend</option>
+          <option value="orders">Most orders</option>
+          <option value="name">Name A–Z</option>
+        </select>
+        <label className="flex items-center gap-2 text-xs text-[#775e53]"><input type="checkbox" checked={onlyAccounts} onChange={(e) => setOnlyAccounts(e.target.checked)} /> Signed in only</label>
+      </div>
+
+      {error ? <p className="mt-4 text-sm text-[#b83a36]">{error instanceof Error ? error.message : 'Could not load customers.'}</p> : null}
+      {isLoading ? <p className="mt-6 text-sm text-[#9a7564]">Loading customers…</p> : null}
+
+      <div className="mt-4 space-y-2">
+        {rows.map((c) => (
+          <div key={c.phone} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-[1.25rem] border border-[#decdb9] bg-white p-3.5 sm:p-4" data-testid={`row-customer-${c.phone}`}>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[#67232d]">{c.name}</p>
+              <p className="truncate text-xs text-[#9a7564]">
+                <a href={`https://wa.me/91${c.phone}`} target="_blank" rel="noreferrer" className="mono hover:text-[#b83a36]">+91 {c.phone}</a>
+                {c.email ? ` · ${c.email}` : ''}{c.city ? ` · ${c.city}` : ''}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="mono text-sm text-[#67232d]">{formatPrice(c.spent)}</p>
+              <p className="text-[11px] text-[#9a7564]">{c.orders} order{c.orders === 1 ? '' : 's'}</p>
+            </div>
+            <div className="col-span-2 flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-[#775e53]">
+              <span>Last order {date(c.lastOrderAt)}</span>
+              {c.orders > 1 ? <span className="rounded-full bg-[#c9a15a]/20 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[.08em] text-[#8a5a2b]">Repeat</span> : null}
+              {c.offline > 0 ? <span className="rounded-full bg-[#2f6b3f]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[.08em] text-[#2f6b3f]">{c.offline} offline</span> : null}
+              {c.hasAccount
+                ? <span className="rounded-full bg-[#67232d]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[.08em] text-[#67232d]">My orders · signed in {c.lastLoginAt ? date(c.lastLoginAt) : ''}</span>
+                : null}
+            </div>
+          </div>
+        ))}
+        {customers && rows.length === 0 ? <p className="py-8 text-center text-sm text-[#9a7564]">No customers match.</p> : null}
+      </div>
+    </div>
+  );
+}
 
 async function chatFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/admin/whatsapp${path}`, {
@@ -2082,8 +2203,11 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const [shippingFee, setShippingFee] = useState(String(editing?.shippingFee ?? 0));
   const [packagingFee, setPackagingFee] = useState(String(editing?.packagingFee ?? 0));
   const [paymentMethod, setPaymentMethod] = useState(editing?.paymentMethod ?? 'Cash');
-  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending'>(editing ? (editing.paymentStatus === 'paid' ? 'paid' : 'pending') : 'paid');
-  const [status, setStatus] = useState(editing?.status ?? 'delivered');
+  // A draft is waiting for payment. When it is opened again, the payment and status fields show what the
+  // order becomes once it is finished (paid, and delivered for pickup / confirmed for courier).
+  const editingDraft = editing?.status === 'draft';
+  const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending'>(editing && !editingDraft ? (editing.paymentStatus === 'paid' ? 'paid' : 'pending') : 'paid');
+  const [status, setStatus] = useState(editingDraft ? (editing?.shippingMethod === 'pickup' ? 'delivered' : 'confirmed') : editing?.status ?? 'delivered');
   const [orderDate, setOrderDate] = useState(() => originalDate ?? new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState(parsedNotes.notes);
   const [notifyCustomer, setNotifyCustomer] = useState(false);
@@ -2125,15 +2249,16 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
     setStatus(next === 'pickup' ? 'delivered' : 'confirmed');
   };
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  // asDraft: save what's filled in so far without a bill number, to finish once payment comes in.
+  // A draft only needs a name and an item; the address can be completed later.
+  const save = async (asDraft: boolean) => {
     setError(null);
     if (!customerName.trim()) { setError("Enter the customer's name."); return; }
     const filled = items.filter((item) => item.name.trim());
     if (filled.length === 0) { setError('Add at least one item.'); return; }
-    if (delivery !== 'pickup' && (!address.trim() || !pincode.trim())) { setError('Add the delivery address and pincode for a courier order.'); return; }
-    if (billDifferent && (!billingAddress.trim() || !billingPincode.trim())) { setError('Add the billing address and pincode, or untick "Bill to a different address".'); return; }
-    if (notifyCustomer && !phone.trim() && !email.trim()) { setError('Add a mobile number or email to send the customer a confirmation.'); return; }
+    if (!asDraft && delivery !== 'pickup' && (!address.trim() || !pincode.trim())) { setError('Add the delivery address and pincode for a courier order.'); return; }
+    if (!asDraft && billDifferent && (!billingAddress.trim() || !billingPincode.trim())) { setError('Add the billing address and pincode, or untick "Bill to a different address".'); return; }
+    if (!asDraft && notifyCustomer && !phone.trim() && !email.trim()) { setError('Add a mobile number or email to send the customer a confirmation.'); return; }
 
     setSaving(true);
     try {
@@ -2158,13 +2283,13 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
           shippingFee: num(shippingFee),
           packagingFee: num(packagingFee),
           paymentMethod,
-          paymentStatus,
-          status,
+          paymentStatus: asDraft ? 'pending' : paymentStatus,
+          status: asDraft ? 'draft' : status,
           notes: notes.trim() || null,
           channel,
           // When editing, leave the original timestamp alone unless the date was actually changed.
           orderDate: editing && orderDate === originalDate ? null : orderDate || null,
-          notifyCustomer: editing ? false : notifyCustomer,
+          notifyCustomer: editing || asDraft ? false : notifyCustomer,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -2183,7 +2308,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
 
   return (
     <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#3a161e]/45 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" data-testid="modal-manual-order">
-      <form onSubmit={submit} className="sheet-in flex max-h-[94vh] w-full max-w-[760px] flex-col overflow-hidden rounded-t-[1.5rem] bg-[#fdf8f1] sm:rounded-[1.5rem]">
+      <form onSubmit={(event) => { event.preventDefault(); void save(false); }} className="sheet-in flex max-h-[94vh] w-full max-w-[760px] flex-col overflow-hidden rounded-t-[1.5rem] bg-[#fdf8f1] sm:rounded-[1.5rem]">
         <div className="flex items-center justify-between border-b border-[#decdb9] px-6 py-4">
           <div>
             <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">{editing ? `${isOnline ? 'Website' : 'Offline'} order ${editing.orderNumber}` : 'Offline order'}</p>
@@ -2321,11 +2446,22 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
 
         <div className="border-t border-[#decdb9] bg-[#f1e5d8] px-6 py-4">
           {error ? <p className="mb-2 text-xs text-[#b83a36]" data-testid="text-manual-error">{error}</p> : null}
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-[#775e53]">{editing ? 'Keeps the same order and bill number; the invoice reflects your changes.' : 'Gets the next order and bill number, and an invoice like any other order.'}</p>
-            <button type="submit" disabled={saving} className="flex shrink-0 items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-manual-save">
-              {saving ? 'Saving…' : editing ? 'Save changes' : 'Save order'} <Check size={14} />
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-[200px] flex-1 text-xs text-[#775e53]">
+              {editingDraft
+                ? 'Draft — waiting for payment. "Save draft" keeps it here; once paid, finish it to get its bill number and process it like any order.'
+                : editing ? 'Keeps the same order and bill number; the invoice reflects your changes.' : 'Gets the next order and bill number, and an invoice like any other order. Not paid yet? Save it as a draft.'}
+            </p>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {!isOnline && (!editing || editingDraft) ? (
+                <button type="button" onClick={() => void save(true)} disabled={saving} className="flex items-center gap-2 rounded-full border border-[#67232d] px-5 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#67232d] disabled:opacity-60" data-testid="button-manual-save-draft">
+                  {saving ? 'Saving…' : editingDraft ? 'Save draft' : 'Save as draft'}
+                </button>
+              ) : null}
+              <button type="submit" disabled={saving} className="flex items-center gap-2 rounded-full bg-[#67232d] px-6 py-3 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-manual-save">
+                {saving ? 'Saving…' : editingDraft ? 'Payment received — finish order' : editing ? 'Save changes' : 'Save order'} <Check size={14} />
+              </button>
+            </div>
           </div>
         </div>
       </form>
@@ -2333,13 +2469,15 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   );
 }
 
-type OrderFilter = 'all' | 'shiprocket' | 'india_post' | 'offline';
+type OrderFilter = 'all' | 'shiprocket' | 'india_post' | 'offline' | 'draft';
 
+// Drafts (filled in by hand, waiting for payment) only show under "Drafts", never with the real orders.
 const ORDER_FILTER_TABS: { id: OrderFilter; label: string }[] = [
   { id: 'all', label: 'All orders' },
   { id: 'shiprocket', label: 'Shiprocket' },
   { id: 'india_post', label: 'India Post' },
   { id: 'offline', label: 'Offline orders' },
+  { id: 'draft', label: 'Drafts' },
 ];
 
 type ReconcileUnmatched = { paymentId: string; razorpayOrderId: string | null; amount: number; contact: string | null; email: string | null; paidAt: string };
@@ -2349,7 +2487,7 @@ const canEditOrder = (order: OrderWithItems) =>
   order.source === 'offline' || (['pending', 'confirmed'].includes(order.status) && !order.trackingNumber && !order.shiprocketShipmentId);
 
 // An order still needs dispatching if it isn't finished or cancelled and has no tracking number yet.
-const needsDispatch = (order: OrderWithItems) => !['shipped', 'delivered', 'cancelled'].includes(order.status) && !order.trackingNumber;
+const needsDispatch = (order: OrderWithItems) => !['draft', 'shipped', 'delivered', 'cancelled'].includes(order.status) && !order.trackingNumber;
 
 const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const shiftDay = (day: string, days: number) => {
@@ -2397,6 +2535,8 @@ function ExportDialog({ orders, initial, onClose, stateWise = false }: { orders:
     (order) =>
       (!f.from || day(order.createdAt) >= f.from) &&
       (!f.to || day(order.createdAt) <= f.to) &&
+      // Drafts are never exported: they have no bill number and aren't sales yet.
+      order.status !== 'draft' &&
       (f.status === 'all' ? order.status !== 'cancelled' : order.status === f.status) &&
       (f.payment === 'all' || order.paymentStatus === f.payment) &&
       (f.delivery === 'all' || order.shippingMethod === f.delivery) &&
@@ -2655,7 +2795,11 @@ function OrdersTab() {
   });
   const selectedOrder = selectedId ? (orders?.find((o) => o.id === selectedId) ?? null) : null;
 
-  const inTab = (order: OrderWithItems, tab: OrderFilter) => tab === 'all' || (tab === 'offline' ? order.source === 'offline' : order.shippingMethod === tab);
+  const inTab = (order: OrderWithItems, tab: OrderFilter) => {
+    if (tab === 'draft') return order.status === 'draft';
+    if (order.status === 'draft') return false;
+    return tab === 'all' || (tab === 'offline' ? order.source === 'offline' : order.shippingMethod === tab);
+  };
   const istDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const query = search.trim().toLowerCase();
   const matchesSearch = (order: OrderWithItems) =>
@@ -2813,7 +2957,7 @@ function OrdersTab() {
       {adding ? (
         <ManualOrderModal
           onClose={() => setAdding(false)}
-          onCreated={(order) => { setAdding(false); setFilter('offline'); setSelectedId(order.id); }}
+          onCreated={(order) => { setAdding(false); setFilter(order.status === 'draft' ? 'draft' : 'offline'); setSelectedId(order.id); }}
         />
       ) : null}
       {exporting && orders ? (
@@ -2828,7 +2972,7 @@ function OrdersTab() {
         <ManualOrderModal
           editing={editingOrder}
           onClose={() => setEditingOrder(null)}
-          onCreated={(order) => { setEditingOrder(null); setSelectedId(order.id); }}
+          onCreated={(order) => { setEditingOrder(null); if (filter === 'draft' && order.status !== 'draft') setFilter('offline'); setSelectedId(order.id); }}
         />
       ) : null}
     </div>
@@ -3724,6 +3868,7 @@ export function AdminPage() {
         {allowedTabs.length === 0 ? <p className="p-8 text-sm text-[#9a7564]">Your role doesn't have access to anything yet. Ask a superadmin.</p> : null}
         {tab === 'products' ? <ProductsTab /> : null}
         {tab === 'orders' ? <OrdersTab /> : null}
+        {tab === 'users' ? <CustomersTab /> : null}
         {tab === 'whatsapp' ? <WhatsAppTab /> : null}
         {tab === 'analytics' ? <AnalyticsTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}

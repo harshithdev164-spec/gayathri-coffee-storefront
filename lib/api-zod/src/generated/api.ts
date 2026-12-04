@@ -39,7 +39,7 @@ export const AdminLoginResponse = zod.object({
  * @summary Request a WhatsApp sign-in code
  */
 export const AdminRequestOtpBody = zod.object({
-  "email": zod.string().email()
+  "phone": zod.string()
 })
 
 export const AdminRequestOtpResponse = zod.object({
@@ -52,7 +52,7 @@ export const AdminRequestOtpResponse = zod.object({
  * @summary Verify a WhatsApp sign-in code
  */
 export const AdminVerifyOtpBody = zod.object({
-  "email": zod.string().email(),
+  "phone": zod.string(),
   "code": zod.string()
 })
 

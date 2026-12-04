@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, count, desc, eq, gte, lt, sql, sum, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, ne, sql, sum, type SQL } from "drizzle-orm";
 import { db, ordersTable, orderItemsTable, productVariantsTable, productsTable } from "@workspace/db";
 import { AdminGetStatsQueryParams, AdminGetStatsResponse } from "@workspace/api-zod";
 import { requireAdmin, requirePermission } from "../../middlewares/require-admin";
@@ -37,15 +37,18 @@ router.get("/stats", requirePermission("analytics"), async (req, res) => {
   const fromDate = from ? new Date(from) : null;
   const toDateExclusive = to ? nextDay(to) : null;
 
-  const rangeConditions: SQL[] = [];
+  // Draft orders (saved by hand, waiting for payment) are not sales yet.
+  const notDraft = ne(ordersTable.status, "draft");
+  const rangeConditions: SQL[] = [notDraft];
   if (fromDate) rangeConditions.push(gte(ordersTable.createdAt, fromDate));
   if (toDateExclusive) rangeConditions.push(lt(ordersTable.createdAt, toDateExclusive));
-  const rangeWhere = rangeConditions.length ? and(...rangeConditions) : undefined;
+  const rangeWhere = and(...rangeConditions);
 
   // Previous period of equal length, immediately before `from` — only meaningful when both bounds are set.
   const prevWhere =
     fromDate && toDateExclusive
       ? and(
+          notDraft,
           gte(ordersTable.createdAt, new Date(fromDate.getTime() - (toDateExclusive.getTime() - fromDate.getTime()))),
           lt(ordersTable.createdAt, fromDate),
         )

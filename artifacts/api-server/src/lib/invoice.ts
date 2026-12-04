@@ -4,7 +4,7 @@ import { computeGst, gstStateCode } from "./gst";
 import { rupeesInWords, twoDigits } from "./number-to-words";
 import { logger } from "./logger";
 import { EMAIL_LOGO_BASE64, EMAIL_LOGO_ASPECT } from "./email-logo";
-import { carrierName, parseItem } from "./item-format";
+import { carrierName, itemsWeightGrams, parseItem } from "./item-format";
 
 function money(amount: number): string {
   const rounded = Math.round(amount * 100) / 100;
@@ -79,6 +79,8 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
   const drift = Math.round((gst.taxableValue - linesTotal) * 100) / 100;
   if (lines.length > 0 && drift !== 0) lines[lines.length - 1]!.amount = Math.round((lines[lines.length - 1]!.amount + drift) * 100) / 100;
   const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
+  // Total weight from each item's pack size ("500 g", "1 kg") x quantity. Items with no size count as 0.
+  const totalWeightKg = Math.round(itemsWeightGrams(items.map((item) => ({ name: item.nameSnapshot, quantity: item.quantity })))) / 1000;
   const totalTax = gst.type === "intra" ? gst.cgstAmount + gst.sgstAmount : gst.igstAmount;
 
   const doc = await PDFDocument.create();
@@ -346,6 +348,9 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
     // Total row
     const totalRowTop = top;
     box(L, totalRowTop, BW, 22, soft);
+    // Number of items and total weight, for packing and the courier.
+    // Kept short so it never runs into the "Total" label at the right of the same column.
+    txt(`Items: ${totalQty}  |  Weight: ${totalWeightKg > 0 ? `${totalWeightKg} kg` : "-"}`, L + pad, totalRowTop + 15, { size: 9, font: bold, color: maroon });
     txtRight("Total", colEnd(1) - 8, totalRowTop + 15, { size: 10, font: bold });
     txtRight(`${totalQty} Nos`, colEnd(2) - 6, totalRowTop + 15, { size: 10, font: bold });
     txtRight(money(order.total), R - 6, totalRowTop + 15, { size: 11, font: bold, color: maroon });

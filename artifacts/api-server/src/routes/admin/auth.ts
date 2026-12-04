@@ -48,6 +48,15 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
 }
 
+// WhatsApp code sign-in is by mobile number. Numbers are compared on their last 10 digits, so
+// "+91 95387 72164", "09538772164" and "9538772164" are the same person. Only active accounts count.
+async function activeAdminByPhone(phone: string): Promise<AdminUser | undefined> {
+  const wanted = phone.replace(/\D/g, "").slice(-10);
+  if (wanted.length !== 10) return undefined;
+  const admins = await db.select().from(adminUsersTable).where(eq(adminUsersTable.active, true));
+  return admins.find((admin) => admin.phone && admin.phone.replace(/\D/g, "").slice(-10) === wanted);
+}
+
 const router: IRouter = Router();
 
 router.post("/admin/login", async (req, res) => {
@@ -82,13 +91,9 @@ router.post("/admin/login/request-otp", async (req, res) => {
     return;
   }
 
-  const [admin] = await db
-    .select()
-    .from(adminUsersTable)
-    .where(eq(adminUsersTable.email, parsed.data.email.toLowerCase()))
-    .limit(1);
+  const admin = await activeAdminByPhone(parsed.data.phone);
 
-  // Don't reveal whether the email matched an account.
+  // Don't reveal whether the number matched an account.
   if (!admin || !admin.phone || !admin.active) {
     res.json(AdminRequestOtpResponse.parse({ sent: false }));
     return;
@@ -117,13 +122,9 @@ router.post("/admin/login/verify-otp", async (req, res) => {
     res.status(400).json({ error: "Invalid request" });
     return;
   }
-  const { email, code } = parsed.data;
+  const { phone, code } = parsed.data;
 
-  const [admin] = await db
-    .select()
-    .from(adminUsersTable)
-    .where(eq(adminUsersTable.email, email.toLowerCase()))
-    .limit(1);
+  const admin = await activeAdminByPhone(phone);
 
   if (!admin || !admin.active || !admin.otpCodeHash || !admin.otpExpiresAt) {
     res.status(401).json({ error: "Invalid or expired code" });

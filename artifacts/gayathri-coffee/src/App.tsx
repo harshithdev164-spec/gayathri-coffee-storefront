@@ -23,6 +23,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react';
 import logoPath from '@assets/Gayathri_Coffee_Logo_1789394897707.png';
@@ -31,6 +32,7 @@ import CircularCarousel from './components/CircularCarousel';
 import lottie from 'lottie-web';
 import { useListProducts, useGetCustomRoastPrices, getGetCustomRoastPricesQueryKey, useGetShiprocketCouriers, getGetShiprocketCouriersQueryKey, useGetShippingSettings, useGetIndiaPostRate, getGetIndiaPostRateQueryKey, useCreateOrder, useGetPaymentSettings, useCreateRazorpayOrder, type ProductWithDetails } from '@workspace/api-client-react';
 import { AdminLoginPage, AdminPage } from './Admin';
+import { AccountPage } from './Account';
 import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
 import { TypeAhead } from './components/type-ahead';
 import { usePlaceSearch } from './place-search';
@@ -681,12 +683,14 @@ function Storefront({ onSwitchBrand }: { onSwitchBrand: (originX: string, origin
             >
               Mysore Heritage Coffee
             </button>
+            <a href="/account" className="hidden size-10 place-items-center rounded-full md:grid border border-[#decdb9] text-[#67232d] transition-colors hover:border-[#c9a15a]" aria-label="My orders" title="My orders" data-testid="link-my-orders"><UserRound size={18} /></a>
             <button ref={cartButtonRef} type="button" onClick={() => setCartOpen(true)} className={`relative grid size-10 place-items-center rounded-full bg-[#c9a15a] text-[#67232d] ${addedId ? 'animate-cart-pop' : ''}`} aria-label={`Open basket with ${cartCount} item${cartCount === 1 ? '' : 's'}`} data-testid="button-cart">{beanCartIcon ? <img src={leafIcon1} alt="" className="h-[18px] w-[18px]" style={{ filter: 'brightness(0) saturate(100%)' }} /> : <ShoppingBag size={18} />}<span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full bg-[#b83a36] text-[10px] font-bold text-[#fdf8f1]" data-testid="text-cart-count">{cartCount}</span></button>
             <button type="button" onClick={() => setMobileNav((value) => !value)} className="grid size-10 place-items-center rounded-full border border-[#decdb9] text-[#67232d] md:hidden" aria-label="Toggle menu" data-testid="button-menu"><Menu size={19} /></button>
           </div>
           {mobileNav ? (
             <div className="absolute left-4 right-4 top-[92px] rounded-2xl border border-[#decdb9] bg-[#f8f1e8] p-3 shadow-xl md:hidden">
               {navItems.map((item) => <button type="button" key={item.href} onClick={() => scrollTo(item.href)} className="block w-full rounded-xl px-4 py-3 text-left text-xs font-semibold uppercase tracking-[.15em] text-[#775e53] hover:bg-[#efe1d2]" data-testid={`mobile-link-${item.label.toLowerCase().replace(' ', '-')}`}>{item.label}</button>)}
+              <a href="/account" className="block w-full rounded-xl px-4 py-3 text-left text-xs font-semibold uppercase tracking-[.15em] text-[#775e53] hover:bg-[#efe1d2]" data-testid="mobile-link-my-orders">My orders</a>
             </div>
           ) : null}
         </header>
@@ -1750,6 +1754,8 @@ function CustomRoastPage() {
             <ArrowRight size={14} className="rotate-180" /> Back to shop
           </button>
           <img src={logoPath} alt="Gayathri Coffee" className="h-10 w-auto object-contain" />
+          <div className="flex items-center gap-2">
+          <a href="/account" className="grid size-10 place-items-center rounded-full border border-[#decdb9] text-[#67232d] transition-colors hover:border-[#c9a15a]" aria-label="My orders" title="My orders" data-testid="link-my-orders-roast"><UserRound size={18} /></a>
           <button
             type="button"
             onClick={() => setCartOpen(true)}
@@ -1760,6 +1766,7 @@ function CustomRoastPage() {
             <ShoppingBag size={18} />
             <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full bg-[#b83a36] text-[10px] font-bold text-[#fdf8f1]" data-testid="text-cart-count">{cartCount}</span>
           </button>
+          </div>
         </div>
       </header>
 
@@ -2725,6 +2732,7 @@ function Router() {
         <Route path="/custom-roast" component={CustomRoastPage} />
         <Route path="/checkout" component={CheckoutPage} />
         <Route path="/privacy-policy" component={PrivacyPolicyPage} />
+        <Route path="/account" component={AccountPage} />
         <Route path="/admin/login" component={AdminLoginPage} />
         <Route path="/admin" component={AdminPage} />
         <Route component={BrandExperience} />

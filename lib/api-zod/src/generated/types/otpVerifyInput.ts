@@ -7,6 +7,6 @@
  */
 
 export interface OtpVerifyInput {
-  email: string;
+  phone: string;
   code: string;
 }

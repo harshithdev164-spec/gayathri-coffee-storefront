@@ -15,6 +15,8 @@ import adminWhatsappRouter from "./admin/whatsapp";
 import adminWhatsappBulkRouter from "./admin/whatsapp-bulk";
 import cronRouter from "./cron";
 import adminUsersRouter from "./admin/users";
+import adminCustomersRouter from "./admin/customers";
+import accountRouter from "./account";
 
 const router: IRouter = Router();
 
@@ -26,6 +28,7 @@ router.use(ordersRouter);
 router.use(paymentRouter);
 router.use(webhooksRouter);
 router.use(cronRouter);
+router.use(accountRouter);
 
 // These routers gate themselves with `requireAdmin` — mounting them under an
 // explicit /admin prefix (instead of bare `.use(...)`) ensures that gate only
@@ -39,5 +42,6 @@ router.use("/admin", adminPackingRecipientsRouter);
 router.use("/admin", adminWhatsappRouter);
 router.use("/admin", adminWhatsappBulkRouter);
 router.use("/admin", adminUsersRouter);
+router.use("/admin", adminCustomersRouter);
 
 export default router;

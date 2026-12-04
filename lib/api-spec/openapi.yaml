@@ -70,7 +70,7 @@ paths:
       operationId: adminRequestOtp
       tags: [admin]
       summary: Request a WhatsApp sign-in code
-      description: Sends a one-time code to the admin's WhatsApp number if the email matches an account
+      description: Sends a one-time code by WhatsApp if the mobile number belongs to an active admin or team member
       requestBody:
         required: true
         content:
@@ -663,11 +663,11 @@ components:
     OtpRequestInput:
       type: object
       properties:
-        email:
+        phone:
           type: string
-          format: email
+          description: The admin's or team member's WhatsApp mobile number
       required:
-        - email
+        - phone
     OtpSentResult:
       type: object
       properties:
@@ -678,13 +678,12 @@ components:
     OtpVerifyInput:
       type: object
       properties:
-        email:
+        phone:
           type: string
-          format: email
         code:
           type: string
       required:
-        - email
+        - phone
         - code
     ProductVariant:
       type: object

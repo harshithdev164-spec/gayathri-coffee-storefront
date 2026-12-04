@@ -131,6 +131,10 @@ export async function sendAdminOtpWhatsApp(phone: string, code: string): Promise
   }
 }
 
+// Customer "My orders" sign-in. Meta's authentication templates have fixed wording ("<code> is your
+// verification code"), so the same approved template serves admins and customers.
+export const sendCustomerLoginCodeWhatsApp = sendAdminOtpWhatsApp;
+
 // Sends one template to every number that is set up to receive this alert (see alert-recipients.ts).
 async function sendAdminTemplate(alert: AlertKey, templateName: string, bodyParams: string[], orderId: string): Promise<void> {
   for (const number of await recipientsFor(alert)) {
