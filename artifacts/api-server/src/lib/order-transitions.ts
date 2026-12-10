@@ -3,7 +3,7 @@ import { db, ordersTable, type Order } from "@workspace/db";
 import { sendShippingUpdateEmail } from "./email";
 import { sendNotifications } from "./notify";
 import { nextInvoiceNumber } from "./order-shape";
-import { sendOrderShippedWhatsApp, sendAdminOrderShippedAlert, sendAdminOrderCancelledAlert } from "./whatsapp";
+import { sendOrderShippedWhatsApp, sendAdminOrderShippedAlert, sendAdminOrderCancelledAlert, sendOrderStatusWhatsApp } from "./whatsapp";
 
 type OrderPatch = {
   status?: string;
@@ -24,19 +24,30 @@ export async function updateOrderStatus(existing: Order, patch: OrderPatch): Pro
     throw new Error(`Order ${existing.id} disappeared during update`);
   }
 
-  if (order.status === "shipped" && existing.status !== "shipped") {
+  await notifyOrderStatusTransition(existing, order);
+  return order;
+}
+
+// The messages for a status change, wherever it happened (status dropdown, courier webhook, editing an
+// offline order). Customers hear about confirmed / shipped / delivered / cancelled; admins about shipped and
+// cancelled. Draft orders tell nobody anything - finishing a draft is announced by the manual-order route.
+export async function notifyOrderStatusTransition(existing: Order, order: Order): Promise<void> {
+  if (order.status === existing.status || existing.status === "draft" || order.status === "draft") return;
+
+  if (order.status === "shipped") {
     await sendNotifications(`order ${order.orderNumber} shipped`, [
       sendShippingUpdateEmail(order),
       sendOrderShippedWhatsApp(order),
       sendAdminOrderShippedAlert(order),
     ]);
+  } else if (order.status === "cancelled") {
+    await sendNotifications(`order ${order.orderNumber} cancelled`, [
+      sendAdminOrderCancelledAlert(order),
+      sendOrderStatusWhatsApp(order, "cancelled"),
+    ]);
+  } else if (order.status === "confirmed" || order.status === "delivered") {
+    await sendNotifications(`order ${order.orderNumber} ${order.status}`, [sendOrderStatusWhatsApp(order, order.status)]);
   }
-
-  if (order.status === "cancelled" && existing.status !== "cancelled") {
-    await sendNotifications(`order ${order.orderNumber} cancelled`, [sendAdminOrderCancelledAlert(order)]);
-  }
-
-  return order;
 }
 
 // True when a draft order (saved by hand, waiting for payment) is being turned into a real order.

@@ -11,6 +11,7 @@ import {
 import { logger } from "./logger";
 import { readShippingSettings } from "./settings";
 import { isWhatsAppConfigured, sendWhatsAppText } from "./whatsapp";
+import { matchBotKnowledge } from "./bot-faq";
 import {
   BRANCHES,
   CARE_WHATSAPP,
@@ -432,6 +433,11 @@ export async function buildBotReply(from: string, rawText: string): Promise<BotR
     if (own.length > 0) return trackBySender(from);
     return { text: `${deliveryText((await readShippingSettings()).freeDeliveryThreshold)}` };
   }
+
+  // Answers the team saved in Admin → WhatsApp → FAQ. Checked after order lookups, never for complaints
+  // (those returned above), and before the built-in keyword answers so the team's wording wins.
+  const saved = await matchBotKnowledge(text);
+  if (saved) return { text: saved };
 
   if (BULK.test(text)) {
     return withHandoff(

@@ -1712,6 +1712,79 @@ function ChatThreadView({ phone, onBack }: { phone: string; onBack: () => void }
   );
 }
 
+type BotKnowledgeEntry = { question: string; keywords: string; answer: string };
+
+function BotKnowledgePanel() {
+  const queryClient = useQueryClient();
+  const [entries, setEntries] = useState<BotKnowledgeEntry[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const { data, isLoading } = useQuery({
+    queryKey: ["wa-bot-knowledge"],
+    queryFn: () => chatFetch<BotKnowledgeEntry[]>("/knowledge"),
+  });
+  useEffect(() => {
+    if (data) setEntries(data);
+  }, [data]);
+  const save = useMutation({
+    mutationFn: () => chatFetch<BotKnowledgeEntry[]>("/knowledge", {
+      method: "PUT",
+      body: JSON.stringify(entries),
+    }),
+    onSuccess: (saved) => {
+      setEntries(saved);
+      setMessage("Bot answers saved.");
+      queryClient.invalidateQueries({ queryKey: ["wa-bot-knowledge"] });
+    },
+    onError: (error) => setMessage(error instanceof Error ? error.message : "Could not save bot answers."),
+  });
+  const patch = (index: number, change: Partial<BotKnowledgeEntry>) =>
+    setEntries((current) => current.map((entry, i) => i === index ? { ...entry, ...change } : entry));
+
+  return (
+    <section className="mt-5 rounded-2xl border border-[#decdb9] bg-white p-5 sm:p-6" data-testid="panel-bot-training">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="serif text-xl text-[#67232d]">Bot knowledge & answers</h3>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#9a7564]">
+            Add approved business FAQs. The bot matches the keywords you enter and sends the saved answer.
+            This is editable FAQ training, not AI model fine-tuning. Complaints and order lookups still follow their existing flows.
+          </p>
+        </div>
+        <button type="button" onClick={() => setEntries((current) => [...current, { question: "", keywords: "", answer: "" }])}
+          className="rounded-full border border-[#decdb9] px-4 py-2 text-xs font-semibold text-[#67232d]">
+          <Plus size={13} className="mr-1 inline" /> Add answer
+        </button>
+      </div>
+      {isLoading ? <p className="mt-4 text-xs text-[#9a7564]">Loading saved answers…</p> : null}
+      <div className="mt-4 space-y-3">
+        {entries.map((entry, index) => (
+          <div key={index} className="grid gap-2 rounded-xl border border-[#efe6d8] p-3">
+            <div className="flex items-center justify-between">
+              <span className="mono text-[10px] uppercase tracking-[.12em] text-[#9a7564]">FAQ {index + 1}</span>
+              <button type="button" onClick={() => setEntries((current) => current.filter((_, i) => i !== index))}
+                className="text-xs font-semibold text-[#b83a36]">Remove</button>
+            </div>
+            <input value={entry.question} onChange={(e) => patch(index, { question: e.target.value })}
+              placeholder="Question, e.g. Do you offer wholesale?" className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+            <input value={entry.keywords} onChange={(e) => patch(index, { keywords: e.target.value })}
+              placeholder="Matching keywords, comma-separated: wholesale, bulk order" className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+            <textarea value={entry.answer} onChange={(e) => patch(index, { answer: e.target.value })}
+              placeholder="Exact answer the bot should send" rows={3} className="w-full rounded-lg border border-[#decdb9] px-3 py-2 text-sm" />
+          </div>
+        ))}
+        {!isLoading && entries.length === 0 ? <p className="py-3 text-xs text-[#9a7564]">No custom answers yet. Add FAQs that the bot should know.</p> : null}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => { setMessage(null); save.mutate(); }} disabled={save.isPending || isLoading}
+          className="rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-50">
+          {save.isPending ? "Saving…" : "Save bot knowledge"}
+        </button>
+        {message ? <span className="text-xs text-[#775e53]" role="status">{message}</span> : null}
+      </div>
+    </section>
+  );
+}
+
 function WhatsAppTab() {
   const [view, setView] = useState<'chats' | 'bulk' | 'templates'>('chats');
   return (
@@ -2104,6 +2177,7 @@ function WhatsAppChatsView() {
         {waiting > 0 ? <span className="rounded-full bg-[#b83a36] px-3 py-1 text-xs font-semibold text-[#fdf8f1]" data-testid="badge-needs-reply">{waiting} waiting for a reply</span> : null}
       </div>
       <p className="mt-1 text-xs text-[#9a7564]">Customers who message your WhatsApp number appear here. Our auto-reply bot answers first; once you reply, it steps back for 30 minutes.</p>
+      <BotKnowledgePanel />
 
       <div className="mt-5 grid h-[calc(100dvh-290px)] min-h-[460px] overflow-hidden rounded-2xl border border-[#decdb9] bg-white md:grid-cols-[320px_1fr]">
         <div className={`min-h-0 overflow-y-auto border-r border-[#decdb9] ${selected ? 'hidden md:block' : ''}`} data-testid="chat-list">

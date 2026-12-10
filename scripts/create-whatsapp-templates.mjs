@@ -34,6 +34,30 @@ const templates = [
     ],
   },
   {
+    name: "gc_order_delivered_v1",
+    category: "UTILITY",
+    language: "en",
+    components: [
+      {
+        type: "BODY",
+        text: "Hello {{1}}, your Gayathri Coffee order {{2}} has been delivered. Thank you for choosing Gayathri Coffee Works!",
+        example: { body_text: [["Anita", "19780"]] },
+      },
+    ],
+  },
+  {
+    name: "gc_order_cancelled_v1",
+    category: "UTILITY",
+    language: "en",
+    components: [
+      {
+        type: "BODY",
+        text: "Hello {{1}}, your Gayathri Coffee order {{2}} has been cancelled. Please contact our customer care team if you need assistance.",
+        example: { body_text: [["Anita", "19780"]] },
+      },
+    ],
+  },
+  {
     // Admin login code. Meta's authentication format: fixed wording, a "copy code" button, and
     // authentication templates are normally approved within seconds.
     name: "gc_admin_otp_v1",

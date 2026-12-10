@@ -7,9 +7,9 @@ import { requireAdmin, requirePermission } from "../../middlewares/require-admin
 import { shapeOrder, nextOrderIdentifiers, nextOrderNumber, nextInvoiceNumber } from "../../lib/order-shape";
 import { sendNotifications } from "../../lib/notify";
 import { sendOrderConfirmationEmail } from "../../lib/email";
-import { sendOrderConfirmedWhatsApp } from "../../lib/whatsapp";
+import { sendOrderConfirmedWhatsApp, sendAdminNewOrderAlert, sendPackingListAlert } from "../../lib/whatsapp";
 import { generateInvoicePdf } from "../../lib/invoice";
-import { leavesDraft, updateOrderStatus } from "../../lib/order-transitions";
+import { leavesDraft, updateOrderStatus, notifyOrderStatusTransition } from "../../lib/order-transitions";
 import { indiaPostTrackingUrl } from "../../lib/india-post";
 import { getShiprocketLabelUrl, getShiprocketWalletBalance, isShiprocketConfigured } from "../../lib/shiprocket";
 import { shipOrderViaShiprocket } from "../../lib/shiprocket-ship";
@@ -200,12 +200,14 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
     )
     .returning();
 
-  // Opt-in: the customer is standing in the shop or chatting with us already, so nothing is sent unless asked.
-  // Never for a draft - the customer hasn't paid yet.
-  if (input.notifyCustomer && !isDraft) {
+  // Admin and packing alerts go out for every new offline order, like online orders. The customer
+  // confirmation stays opt-in (they may be standing in the shop). A draft sends nothing - it isn't paid yet;
+  // its alerts go out when it is finished.
+  if (!isDraft) {
     await sendNotifications(`offline order ${order.orderNumber}`, [
-      sendOrderConfirmationEmail(order, savedItems),
-      sendOrderConfirmedWhatsApp(order),
+      sendAdminNewOrderAlert(order, savedItems),
+      sendPackingListAlert(order, savedItems),
+      ...(input.notifyCustomer ? [sendOrderConfirmationEmail(order, savedItems), sendOrderConfirmedWhatsApp(order)] : []),
     ]);
   }
 
@@ -293,6 +295,12 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
     return;
   }
 
+  if (finishingDraft) {
+    // Paid at last: from here it is a real order, so the team gets the same alerts as any new order.
+    await sendNotifications(`draft ${order.orderNumber} finished`, [sendAdminNewOrderAlert(order, savedItems), sendPackingListAlert(order, savedItems)]);
+  } else {
+    await notifyOrderStatusTransition(existing, order);
+  }
   await audit(res, "order.edited", order.orderNumber, finishingDraft
     ? `draft finished (bill ${order.invoiceNumber}), total Rs ${order.total}`
     : `${order.source} order edited, total Rs ${existing.total} -> Rs ${order.total}`);
