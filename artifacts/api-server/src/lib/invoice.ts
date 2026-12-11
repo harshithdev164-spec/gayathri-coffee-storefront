@@ -73,8 +73,10 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
   const lines = items.map((item) => {
     const parsed = parseItem(item.nameSnapshot, item.quantity);
     const rateExcl = Math.round((item.priceSnapshot / (1 + gstRate / 100)) * 100) / 100;
-    return { item, parsed, rateExcl, amount: Math.round(((item.priceSnapshot * item.quantity) / (1 + gstRate / 100)) * 100) / 100 };
+    const grams = itemsWeightGrams([{ name: item.nameSnapshot, quantity: item.quantity }]);
+    return { item, parsed, rateExcl, grams, amount: Math.round(((item.priceSnapshot * item.quantity) / (1 + gstRate / 100)) * 100) / 100 };
   });
+  const weightText = (grams: number) => (grams >= 1000 ? `${+(grams / 1000).toFixed(3)} kg` : `${Math.round(grams)} g`);
   const linesTotal = lines.reduce((sum, line) => sum + line.amount, 0);
   const drift = Math.round((gst.taxableValue - linesTotal) * 100) / 100;
   if (lines.length > 0 && drift !== 0) lines[lines.length - 1]!.amount = Math.round((lines[lines.length - 1]!.amount + drift) * 100) / 100;
@@ -268,7 +270,7 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
     top = boxTop + stackH;
 
     // ------------------------------------------------------------ item table
-    const FOOTER_H = 250;
+    const FOOTER_H = 272;
     const drawTableHeader = () => {
       page.drawRectangle({ x: L, y: H - top - 26, width: BW, height: 26, color: maroon });
       txtCenter("Sl", colX[0]! + colW[0]! / 2, top + 11, { size: 8, font: bold, color: headText });
@@ -297,7 +299,8 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
     lines.forEach((line, n) => {
       const detail = [line.parsed.grind ? `Grind: ${line.parsed.grind}` : null, line.parsed.size].filter(Boolean).join("  |  ");
       const nameLines = wrap(line.parsed.product, colW[1]! - 12, 9.5, bold);
-      const rowH = nameLines.length * 11.5 + (detail ? 11 : 0) + 6;
+      // Tall enough for the line weight printed under the quantity.
+      const rowH = Math.max(nameLines.length * 11.5 + (detail ? 11 : 0) + 6, line.grams > 0 ? 25 : 0);
       if (top + rowH > bottomLimit - 40) {
         closeBody(bodyTop, top);
         page = doc.addPage([W, H]);
@@ -310,6 +313,7 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
       nameLines.forEach((l, i) => txt(l, colX[1]! + 6, top + 8 + i * 11.5, { size: 9.5, font: bold }));
       if (detail) txt(detail, colX[1]! + 12, top + 8 + nameLines.length * 11.5, { size: 8.5, font: italic, color: grey });
       txtRight(`${line.item.quantity} Nos`, colEnd(2) - 6, top + 8, { size: 9.5, font: bold });
+      if (line.grams > 0) txtRight(weightText(line.grams), colEnd(2) - 6, top + 19.5, { size: 8, color: grey });
       txtRight(plain(line.item.priceSnapshot), colEnd(3) - 6, top + 8, { size: 9 });
       txtRight(plain(line.rateExcl), colEnd(4) - 6, top + 8, { size: 9 });
       txtCenter("Nos", colX[5]! + colW[5]! / 2, top + 8, { size: 9 });
@@ -348,12 +352,18 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
     // Total row
     const totalRowTop = top;
     box(L, totalRowTop, BW, 22, soft);
-    // Number of items and total weight, for packing and the courier.
-    // Kept short so it never runs into the "Total" label at the right of the same column.
-    txt(`Items: ${totalQty}  |  Weight: ${totalWeightKg > 0 ? `${totalWeightKg} kg` : "-"}`, L + pad, totalRowTop + 15, { size: 9, font: bold, color: maroon });
     txtRight("Total", colEnd(1) - 8, totalRowTop + 15, { size: 10, font: bold });
     txtRight(`${totalQty} Nos`, colEnd(2) - 6, totalRowTop + 15, { size: 10, font: bold });
     txtRight(money(order.total), R - 6, totalRowTop + 15, { size: 11, font: bold, color: maroon });
+    top += 22;
+
+    // Total quantity and total weight on their own line, for packing and the courier.
+    box(L, top, BW, 22);
+    vline(L + BW / 2, top, top + 22);
+    txt("Total Quantity :", L + pad, top + 15, { size: 9, color: grey });
+    txt(`${totalQty} ${totalQty === 1 ? "pack" : "packs"} (${lines.length} ${lines.length === 1 ? "item" : "items"})`, L + pad + 72, top + 15, { size: 10, font: bold, color: maroon });
+    txt("Total Weight :", L + BW / 2 + pad, top + 15, { size: 9, color: grey });
+    txt(totalWeightKg > 0 ? `${totalWeightKg} kg` : "-", L + BW / 2 + pad + 66, top + 15, { size: 10, font: bold, color: maroon });
     top += 22;
 
     // Amount in words

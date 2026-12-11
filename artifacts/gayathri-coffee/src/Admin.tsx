@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { TypeAhead } from './components/type-ahead';
 import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
 import { usePlaceSearch } from './place-search';
-import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users, UserRound, Menu } from 'lucide-react';
+import { Plus, Trash2, X, Check, LogOut, ImagePlus, Package, Truck, Settings as SettingsIcon, BarChart3, MapPin, Phone, StickyNote, ExternalLink, Send, MessageCircle, ArrowRight, Users, UserRound, Menu, Printer } from 'lucide-react';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -1118,6 +1118,7 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
                 )
               ) : null}
 
+              <PrintBillButton orderId={order.id} copies={copiesParam} />
               <a
                 href={`/api/admin/orders/${order.id}/invoice?copies=${copiesParam}`}
                 target="_blank"
@@ -1125,7 +1126,7 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
                 className="flex items-center gap-2 rounded-full border border-[#decdb9] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.12em] text-[#67232d]"
                 data-testid="link-download-invoice"
               >
-                Download invoice <ExternalLink size={14} />
+                Download <ExternalLink size={14} />
               </a>
             </div>
             {shipError ? <p className="mt-3 text-xs text-[#b83a36]" data-testid="text-ship-error">{shipError}</p> : null}
@@ -1172,8 +1173,9 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
                   <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Copies to print</span>
                   <input type="number" min={1} max={20} value={copies} onChange={(e) => setCopies(e.target.value)} className="w-16 rounded-lg border border-[#decdb9] bg-white px-2 py-1.5 text-center text-sm outline-none" />
                 </label>
+                <PrintBillButton orderId={order.id} copies={copiesParam} />
                 <a href={`/api/admin/orders/${order.id}/invoice?copies=${copiesParam}`} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-full border border-[#decdb9] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.12em] text-[#67232d]" data-testid="link-download-invoice">
-                  Download invoice <ExternalLink size={14} />
+                  Download <ExternalLink size={14} />
                 </a>
               </div>
             ) : null}
@@ -1182,6 +1184,52 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
         </div>
       </div>
     </div>
+  );
+}
+
+// Prints the bill straight from the admin panel: the PDF loads in a hidden frame and the browser's print
+// dialog opens on it, so there's no download-then-open step. If the browser can't print a PDF from a
+// frame (some phones), the PDF opens in a new tab instead.
+let printFrame: HTMLIFrameElement | null = null;
+async function printPdf(url: string) {
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Could not load the bill.');
+  const blobUrl = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: 'application/pdf' }));
+  if (printFrame) { URL.revokeObjectURL(printFrame.src); printFrame.remove(); }
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+  printFrame = frame;
+  await new Promise<void>((resolve) => {
+    frame.onload = () => {
+      // The PDF viewer needs a moment after load before it can print.
+      window.setTimeout(() => {
+        try { frame.contentWindow?.focus(); frame.contentWindow?.print(); }
+        catch { window.open(blobUrl, '_blank'); }
+        resolve();
+      }, 400);
+    };
+    frame.src = blobUrl;
+    document.body.appendChild(frame);
+  });
+}
+
+function PrintBillButton({ orderId, copies }: { orderId: string; copies: string | number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const print = async () => {
+    setBusy(true); setError(null);
+    try { await printPdf(`/api/admin/orders/${orderId}/invoice?copies=${copies}`); }
+    catch (err) { setError(err instanceof Error ? err.message : 'Could not print the bill.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" onClick={() => void print()} disabled={busy} className="flex items-center gap-2 rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.12em] text-[#f9e7c5] disabled:opacity-60" data-testid="button-print-invoice">
+        <Printer size={14} /> {busy ? 'Preparing…' : 'Print bill'}
+      </button>
+      {error ? <p className="w-full text-xs text-[#b83a36]">{error}</p> : null}
+    </>
   );
 }
 
@@ -1274,14 +1322,15 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
   const sorted = [...groups.entries()].sort(([ak, a], [bk, b]) => (ak === '' ? 1 : bk === '' ? -1 : a.name.localeCompare(b.name)));
 
   // Order: order no., bill, date, customer, phone, address, weight, total, then the tax split, then everything else.
-  const columns = ['Order #', 'Bill no.', 'Date', 'Customer', 'Phone', 'Address', 'Weight (kg)', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST', 'City', 'Pincode', 'Items', 'Delivery via', 'Tracking ID', 'Payment method', 'Payment status', 'Status'];
+  const columns = ['Order #', 'Bill no.', 'Date', 'Customer', 'Phone', 'Address', 'Weight (kg)', 'Quantity', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST', 'City', 'Pincode', 'Items', 'Delivery via', 'Tracking ID', 'Payment method', 'Payment status', 'Status'];
   const WEIGHT_COL = 6;
-  const MONEY_COLS = [7, 8, 9, 10, 11];
+  const MONEY_COLS = [8, 9, 10, 11, 12];
   const blanks = (n: number) => Array<string>(n).fill('');
   const round = (n: number) => Math.round(n * 100) / 100;
+  const qtyOf = (o: OrderWithItems) => o.items.reduce((s, item) => s + item.quantity, 0);
   const sumOf = (list: OrderWithItems[], pick: (o: OrderWithItems) => number) => round(list.reduce((s, o) => s + pick(o), 0));
   const totalsRow = (label: string, list: OrderWithItems[]) => [
-    label, ...blanks(5), kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)),
+    label, ...blanks(5), kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)), sumOf(list, qtyOf),
     sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount),
   ];
   const aoa: (string | number)[][] = [];
@@ -1302,6 +1351,7 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
         order.phone,
         order.address.replace(/\s*[\r\n]+\s*/g, ', '),
         kg(orderWeightGrams(order)),
+        qtyOf(order),
         order.total,
         round(order.total - order.shippingFee),
         order.cgstAmount,
@@ -1325,7 +1375,7 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
   aoa.push(totalsRow('Grand total', orders));
 
   const worksheet = XLSX.utils.aoa_to_sheet(aoa);
-  worksheet['!cols'] = [10, 10, 12, 24, 15, 40, 12, 16, 16, 10, 10, 10, 16, 10, 60, 12, 18, 15, 14, 12].map((wch) => ({ wch }));
+  worksheet['!cols'] = [10, 10, 12, 24, 15, 40, 12, 9, 16, 16, 10, 10, 10, 16, 10, 60, 12, 18, 15, 14, 12].map((wch) => ({ wch }));
   worksheet['!merges'] = headingRows.map((r) => ({ s: { r, c: 0 }, e: { r, c: columns.length - 1 } }));
   for (const r of numberRows) {
     const w = worksheet[XLSX.utils.encode_cell({ r, c: WEIGHT_COL })]; if (w) w.z = '#,##0.000';
@@ -1333,15 +1383,15 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
   }
 
   // One line per state: how many orders, how much they weigh, and the money and tax totals.
-  const summaryRows: (string | number)[][] = [['State', 'Orders', 'Total weight (kg)', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST']];
-  const summaryLine = (name: string, list: OrderWithItems[]) => [name, list.length, kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)), sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount)];
+  const summaryRows: (string | number)[][] = [['State', 'Orders', 'Total quantity', 'Total weight (kg)', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST']];
+  const summaryLine = (name: string, list: OrderWithItems[]) => [name, list.length, sumOf(list, qtyOf), kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)), sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount)];
   for (const [, group] of sorted) summaryRows.push(summaryLine(group.name, group.orders));
   summaryRows.push(summaryLine('All states', orders));
   const summary = XLSX.utils.aoa_to_sheet(summaryRows);
-  summary['!cols'] = [24, 10, 18, 16, 16, 12, 12, 12].map((wch) => ({ wch }));
+  summary['!cols'] = [24, 10, 14, 18, 16, 16, 12, 12, 12].map((wch) => ({ wch }));
   for (let r = 1; r < summaryRows.length; r++) {
-    const w = summary[XLSX.utils.encode_cell({ r, c: 2 })]; if (w) w.z = '#,##0.000';
-    for (let c = 3; c <= 7; c++) { const m = summary[XLSX.utils.encode_cell({ r, c })]; if (m) m.z = '#,##0.00'; }
+    const w = summary[XLSX.utils.encode_cell({ r, c: 3 })]; if (w) w.z = '#,##0.000';
+    for (let c = 4; c <= 8; c++) { const m = summary[XLSX.utils.encode_cell({ r, c })]; if (m) m.z = '#,##0.00'; }
   }
 
   // What to pack for each state: the same product and pack size added up across all its orders.
@@ -2738,6 +2788,11 @@ function ExportDialog({ orders, initial, onClose, stateWise = false }: { orders:
             <button type="button" disabled={matching.length === 0} onClick={() => exportTrackingToExcel(matching, range)} className="flex items-center gap-2 rounded-full border border-[#decdb9] bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-50" data-testid="button-export-tracking-excel">
               Tracking sheet <ExternalLink size={13} />
             </button>
+            {can('export') ? (
+              <button type="button" disabled={matching.length === 0} onClick={() => exportOrdersByStateToExcel(matching, range)} className="flex items-center gap-2 rounded-full border border-[#decdb9] bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#67232d] disabled:opacity-50" data-testid="button-export-state-wise-from-export">
+                State wise <ExternalLink size={13} />
+              </button>
+            ) : null}
             {can('export') ? (
               <button type="button" disabled={matching.length === 0} onClick={() => exportOrdersToExcel(matching, range)} className="flex items-center gap-2 rounded-full bg-[#67232d] px-5 py-2.5 text-xs font-semibold uppercase tracking-[.1em] text-[#f9e7c5] disabled:opacity-50" data-testid="button-export-orders-excel">
                 Download {matching.length} orders <ExternalLink size={13} />
