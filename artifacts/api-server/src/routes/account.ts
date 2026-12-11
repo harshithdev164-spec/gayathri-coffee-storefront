@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { db, customersTable, ordersTable, orderItemsTable, type Order } from "@workspace/db";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { db, customersTable, ordersTable, orderItemsTable, productVariantsTable, productImagesTable, whatsappEventsTable, type Order } from "@workspace/db";
+import { publicUrlForObjectKey } from "../lib/storage";
 import { setCustomerSession, clearCustomerSession, getCustomerSession } from "../lib/customer-session";
 import { sendCustomerLoginCodeWhatsApp } from "../lib/whatsapp";
 import { generateInvoicePdf } from "../lib/invoice";
@@ -117,8 +118,11 @@ router.get("/account/me", async (req, res) => {
   res.json({ phone: customer.phone, name: customer.name });
 });
 
+type ViewItem = { orderId: string; nameSnapshot: string; quantity: number; priceSnapshot: number; weightGrams: number | null; productId: string | null };
+type Milestones = { confirmedAt?: string; shippedAt?: string; deliveredAt?: string; cancelledAt?: string };
+
 // What a customer may see about their own order - no internal notes, payment IDs or admin details.
-function customerView(order: Order, items: { nameSnapshot: string; quantity: number; priceSnapshot: number }[]) {
+function customerView(order: Order, items: ViewItem[], imageByProduct: Map<string, string>, milestones: Milestones) {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -127,15 +131,37 @@ function customerView(order: Order, items: { nameSnapshot: string; quantity: num
     status: order.status,
     paymentStatus: order.paymentStatus,
     paymentMethod: order.paymentMethod,
+    subtotal: order.subtotal,
     total: order.total,
     shippingFee: order.shippingFee,
+    packagingFee: order.packagingFee,
     deliveryVia: order.shippingMethod === "pickup" ? "Store pickup" : order.courierName ?? carrierName(order.shippingMethod),
     trackingNumber: order.trackingNumber,
     trackingUrl: order.trackingUrl,
+    shipTo: { name: order.customerName, phone: order.phone },
     address: order.shippingMethod === "pickup" ? null : [order.address, order.city, order.state].filter(Boolean).join(", ") + (order.pincode ? ` - ${order.pincode}` : ""),
-    items: items.map((item) => ({ name: item.nameSnapshot, quantity: item.quantity, price: item.priceSnapshot })),
+    city: order.shippingMethod === "pickup" ? null : order.city,
+    // When each step happened, taken from the WhatsApp updates we sent for this order. Missing = not known.
+    milestones,
+    items: items.map((item) => ({
+      name: item.nameSnapshot,
+      quantity: item.quantity,
+      price: item.priceSnapshot,
+      weightGrams: item.weightGrams,
+      image: item.productId ? imageByProduct.get(item.productId) ?? null : null,
+    })),
   };
 }
+
+// Which WhatsApp message marks which step. The earliest one sent for the order counts.
+const MILESTONE_TEMPLATES: Record<string, keyof Milestones> = {
+  gc_order_confirmed_v1: "confirmedAt",
+  gc_order_shipped_v1: "shippedAt",
+  gc_admin_order_shipped_v1: "shippedAt",
+  gc_order_delivered_v1: "deliveredAt",
+  gc_order_cancelled_v1: "cancelledAt",
+  gc_admin_order_cancelled_v1: "cancelledAt",
+};
 
 router.get("/account/orders", async (req, res) => {
   const customer = await signedInCustomer(req);
@@ -144,8 +170,48 @@ router.get("/account/orders", async (req, res) => {
     return;
   }
   const orders = await db.select().from(ordersTable).where(ordersForPhone(customer.phone)).orderBy(desc(ordersTable.createdAt));
-  const items = orders.length ? await db.select().from(orderItemsTable).where(inArray(orderItemsTable.orderId, orders.map((o) => o.id))) : [];
-  res.json(orders.map((order) => customerView(order, items.filter((item) => item.orderId === order.id))));
+  if (orders.length === 0) {
+    res.json([]);
+    return;
+  }
+  const orderIds = orders.map((o) => o.id);
+
+  const items: ViewItem[] = await db
+    .select({
+      orderId: orderItemsTable.orderId,
+      nameSnapshot: orderItemsTable.nameSnapshot,
+      quantity: orderItemsTable.quantity,
+      priceSnapshot: orderItemsTable.priceSnapshot,
+      weightGrams: productVariantsTable.weightGrams,
+      productId: productVariantsTable.productId,
+    })
+    .from(orderItemsTable)
+    .leftJoin(productVariantsTable, eq(orderItemsTable.productVariantId, productVariantsTable.id))
+    .where(inArray(orderItemsTable.orderId, orderIds));
+
+  // One photo per product: the primary one, else the first by sort order.
+  const productIds = [...new Set(items.map((i) => i.productId).filter((id): id is string => Boolean(id)))];
+  const images = productIds.length
+    ? await db.select().from(productImagesTable).where(inArray(productImagesTable.productId, productIds)).orderBy(desc(productImagesTable.isPrimary), asc(productImagesTable.sortOrder))
+    : [];
+  const imageByProduct = new Map<string, string>();
+  for (const image of images) if (!imageByProduct.has(image.productId)) imageByProduct.set(image.productId, publicUrlForObjectKey(image.objectKey));
+
+  const events = await db
+    .select({ orderId: whatsappEventsTable.orderId, templateName: whatsappEventsTable.templateName, createdAt: whatsappEventsTable.createdAt })
+    .from(whatsappEventsTable)
+    .where(and(eq(whatsappEventsTable.type, "message_sent"), inArray(whatsappEventsTable.orderId, orderIds), inArray(whatsappEventsTable.templateName, Object.keys(MILESTONE_TEMPLATES))))
+    .orderBy(asc(whatsappEventsTable.createdAt));
+  const milestonesByOrder = new Map<string, Milestones>();
+  for (const event of events) {
+    const key = MILESTONE_TEMPLATES[event.templateName ?? ""];
+    if (!event.orderId || !key) continue;
+    const m = milestonesByOrder.get(event.orderId) ?? {};
+    m[key] ??= event.createdAt.toISOString();
+    milestonesByOrder.set(event.orderId, m);
+  }
+
+  res.json(orders.map((order) => customerView(order, items.filter((item) => item.orderId === order.id), imageByProduct, milestonesByOrder.get(order.id) ?? {})));
 });
 
 // A customer can download the invoice of their own orders only.
