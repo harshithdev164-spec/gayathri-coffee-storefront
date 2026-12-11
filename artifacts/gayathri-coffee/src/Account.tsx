@@ -3,16 +3,19 @@ import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight, Calendar, CheckCircle2, ChevronDown, ChevronRight, Coffee, Download, ExternalLink, Headset, Home, LayoutGrid,
-  LogOut, MapPin, MessageCircle, Package, PackageCheck, RefreshCw, RotateCcw, Search, ShoppingBag, Store, Truck, XCircle,
+  LogOut, MapPin, MessageCircle, Package, PackageCheck, Pencil, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, ShoppingBag,
+  Star, Store, Trash2, Truck, UserRound, XCircle,
 } from 'lucide-react';
 import logoPath from '@assets/Gayathri_Coffee_Logo_1789394897707.png';
+import { CITIES_BY_STATE, INDIAN_STATES } from './indian-cities';
 
 // "My account": customers sign in with the mobile number they ordered with and a code sent on WhatsApp,
 // then see a dashboard, every order with filters, and a tracking page per order. No password to remember.
 
 const CARE_WHATSAPP = '8050033791';
 
-type Me = { phone: string; name: string | null };
+type Me = { phone: string; name: string | null; email: string | null; memberSince: string; lastLoginAt: string | null };
+export type SavedAddress = { id: string; label: string; name: string; phone: string; address: string; city: string; state: string; pincode: string; isDefault: boolean };
 type AccountOrder = {
   id: string;
   orderNumber: string;
@@ -35,11 +38,11 @@ type AccountOrder = {
   items: { name: string; quantity: number; price: number; weightGrams: number | null; image: string | null }[];
 };
 
-type View = { page: 'dashboard' } | { page: 'orders' } | { page: 'order'; orderNumber: string };
+type View = { page: 'dashboard' } | { page: 'orders' } | { page: 'addresses' } | { page: 'profile' } | { page: 'order'; orderNumber: string };
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
+async function api<T>(path: string, body?: unknown, method?: 'PUT' | 'DELETE'): Promise<T> {
   const res = await fetch(`/api/account${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -93,7 +96,7 @@ function statusLine(order: AccountOrder): { text: string; className: string; Ico
 }
 
 const itemsTitle = (order: AccountOrder) => {
-  const names = order.items.map((item) => (item.weightGrams ? `${item.name} (${weightLabel(item.weightGrams)})` : item.name));
+  const names = order.items.map((item) => item.name);
   return names.length <= 2 ? names.join(' & ') : `${names[0]} & ${names.length - 1} more`;
 };
 
@@ -182,7 +185,9 @@ function Sidebar({ me, view, go, onSignOut }: { me: Me; view: View; go: (v: View
   const initials = (me.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || 'GC';
   const items: { label: string; Icon: typeof Package; active: boolean; onClick: () => void; testId: string }[] = [
     { label: 'Dashboard', Icon: LayoutGrid, active: view.page === 'dashboard', onClick: () => go({ page: 'dashboard' }), testId: 'nav-account-dashboard' },
-    { label: 'My Orders', Icon: ShoppingBag, active: view.page !== 'dashboard', onClick: () => go({ page: 'orders' }), testId: 'nav-account-orders' },
+    { label: 'My Orders', Icon: ShoppingBag, active: view.page === 'orders' || view.page === 'order', onClick: () => go({ page: 'orders' }), testId: 'nav-account-orders' },
+    { label: 'Saved Addresses', Icon: MapPin, active: view.page === 'addresses', onClick: () => go({ page: 'addresses' }), testId: 'nav-account-addresses' },
+    { label: 'My Profile', Icon: UserRound, active: view.page === 'profile', onClick: () => go({ page: 'profile' }), testId: 'nav-account-profile' },
   ];
   const navButton = (active: boolean) =>
     `flex items-center gap-3 rounded-full px-5 py-3 text-[15px] transition-colors ${active ? 'bg-[#67232d] font-semibold text-[#f9e7c5]' : 'text-[#4a3530] hover:bg-[#f4ebdf]'}`;
@@ -256,11 +261,14 @@ function RecentOrder({ order, go }: { order: AccountOrder; go: (v: View) => void
   );
 }
 
-function Dashboard({ me, orders, go }: { me: Me; orders: AccountOrder[]; go: (v: View) => void }) {
+function Dashboard({ me, orders, addresses, go }: { me: Me; orders: AccountOrder[]; addresses: SavedAddress[] | undefined; go: (v: View) => void }) {
   const live = orders.filter((o) => o.status !== 'cancelled');
   const spent = live.filter((o) => o.paymentStatus === 'paid' || o.status === 'delivered').reduce((s, o) => s + o.total, 0);
-  const activeCount = orders.filter(isActive).length;
+  const active = orders.filter(isActive);
+  const past = orders.filter((o) => !isActive(o));
+  const activeCount = active.length;
   const firstName = me.name?.split(' ')[0];
+  const defaultAddress = addresses?.find((a) => a.isDefault) ?? addresses?.[0];
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -272,17 +280,55 @@ function Dashboard({ me, orders, go }: { me: Me; orders: AccountOrder[]; go: (v:
       </div>
 
       <div className="mt-7 grid gap-4 sm:grid-cols-3">
-        <StatCard value={orders.length} label="Total Orders" Icon={Package} tone="green" />
-        <StatCard value={activeCount} label="On the way" Icon={Truck} tone="red" />
+        <button type="button" onClick={() => go({ page: 'orders' })} className="text-left"><StatCard value={orders.length} label="Total Orders" Icon={Package} tone="green" /></button>
+        <button type="button" onClick={() => go({ page: 'addresses' })} className="text-left"><StatCard value={addresses?.length ?? '–'} label="Saved Addresses" Icon={MapPin} tone="red" /></button>
         <StatCard value={<span className="text-3xl">{rupees(spent)}</span>} label="Total Spent" Icon={Coffee} tone="gold" />
       </div>
 
+      {active.length > 0 ? (
+        <>
+          <div className="mt-10 flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2.5 text-xl font-semibold text-[#2b1a17]">Active Orders <span className="size-2 rounded-full bg-[#2f6b46]" /></h2>
+          </div>
+          <div className="mt-4 space-y-4">{active.map((o) => <RecentOrder key={o.id} order={o} go={go} />)}</div>
+        </>
+      ) : null}
+
       <div className="mt-10 flex items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold text-[#2b1a17]">Recent Orders</h2>
+        <h2 className="text-xl font-semibold text-[#2b1a17]">Past Orders</h2>
         {orders.length > 0 ? <button type="button" onClick={() => go({ page: 'orders' })} className="flex items-center gap-1.5 font-semibold text-[#67232d] hover:text-[#b83a36]" data-testid="button-view-all-orders">View All <ArrowRight size={16} /></button> : null}
       </div>
       <div className="mt-4 space-y-4">
-        {orders.length === 0 ? <EmptyOrders text="No orders with this number yet." /> : orders.slice(0, 3).map((o) => <RecentOrder key={o.id} order={o} go={go} />)}
+        {past.length === 0
+          ? <EmptyOrders text={orders.length === 0 ? 'No orders with this number yet.' : 'Your completed orders will show here once they are delivered.'} />
+          : past.slice(0, 5).map((o) => <RecentOrder key={o.id} order={o} go={go} />)}
+      </div>
+
+      <div className="mt-10 grid gap-4 md:grid-cols-2">
+        <section className={`${card} p-5 sm:p-6`}>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-[#2b1a17]"><MapPin size={18} className="text-[#67232d]" /> Default Address</h2>
+            <button type="button" onClick={() => go({ page: 'addresses' })} className="text-sm font-semibold text-[#67232d] hover:text-[#b83a36]">Manage</button>
+          </div>
+          {defaultAddress ? (
+            <div className="mt-3 text-sm leading-relaxed text-[#4a3530]">
+              <p className="font-semibold text-[#2b1a17]">{defaultAddress.name} <span className="ml-1 rounded-full bg-[#f4ebdf] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[.08em] text-[#67232d]">{defaultAddress.label}</span></p>
+              <p>{defaultAddress.address}</p>
+              <p>{defaultAddress.city}, {defaultAddress.state} - {defaultAddress.pincode}</p>
+            </div>
+          ) : <p className="mt-3 text-sm text-[#9a7564]">{addresses ? 'No saved address yet.' : 'Loading…'}</p>}
+        </section>
+        <section className={`${card} p-5 sm:p-6`}>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-[#2b1a17]"><UserRound size={18} className="text-[#67232d]" /> My Profile</h2>
+            <button type="button" onClick={() => go({ page: 'profile' })} className="text-sm font-semibold text-[#67232d] hover:text-[#b83a36]">Edit</button>
+          </div>
+          <div className="mt-3 space-y-1 text-sm text-[#4a3530]">
+            <p className="font-semibold text-[#2b1a17]">{me.name ?? 'Add your name'}</p>
+            <p>+91 {me.phone} <span className="ml-1 inline-flex items-center gap-1 text-xs font-semibold text-[#2f6b46]"><ShieldCheck size={13} /> Verified</span></p>
+            <p className={me.email ? '' : 'text-[#9a7564]'}>{me.email ?? 'No email added'}</p>
+          </div>
+        </section>
       </div>
 
       <section className="mt-10 flex flex-wrap items-center justify-between gap-6 rounded-[1.5rem] bg-[#67232d] p-7 text-[#f9e7c5] sm:p-9">
@@ -619,6 +665,163 @@ function OrderDetail({ order, go, onRefresh, refreshing }: { order: AccountOrder
   );
 }
 
+// ---------- Saved addresses ----------
+
+type AddressDraft = Omit<SavedAddress, 'id' | 'isDefault'> & { isDefault: boolean };
+const LABELS = ['Home', 'Work', 'Other'];
+const inputCls = 'mt-1.5 w-full rounded-xl border border-[#e2d5c1] bg-white px-3.5 py-2.5 text-sm text-[#2b1a17] outline-none focus:border-[#c9a15a] focus:ring-2 focus:ring-[#c9a15a]/30';
+const fieldLabel = 'text-xs font-semibold text-[#775e53]';
+
+function AddressForm({ initial, onCancel, onSave, saving, error }: { initial: AddressDraft; onCancel: () => void; onSave: (a: AddressDraft) => void; saving: boolean; error: string | null }) {
+  const [a, setA] = useState<AddressDraft>(initial);
+  const set = (patch: Partial<AddressDraft>) => setA((cur) => ({ ...cur, ...patch }));
+  const cities = CITIES_BY_STATE[a.state] ?? [];
+  return (
+    <form className={`${card} p-5 sm:p-6`} onSubmit={(e) => { e.preventDefault(); onSave(a); }} data-testid="form-address">
+      <div className="flex flex-wrap gap-2">
+        {LABELS.map((l) => (
+          <button key={l} type="button" onClick={() => set({ label: l })} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${a.label === l ? 'bg-[#67232d] text-[#f9e7c5]' : 'bg-[#f4ebdf] text-[#4a3530]'}`}>{l}</button>
+        ))}
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="block"><span className={fieldLabel}>Full name</span><input required value={a.name} onChange={(e) => set({ name: e.target.value })} className={inputCls} data-testid="input-address-name" /></label>
+        <label className="block"><span className={fieldLabel}>Mobile number</span><input required type="tel" inputMode="tel" value={a.phone} onChange={(e) => set({ phone: e.target.value })} className={inputCls} data-testid="input-address-phone" /></label>
+        <label className="block sm:col-span-2"><span className={fieldLabel}>House no., street, area, landmark</span><textarea required value={a.address} onChange={(e) => set({ address: e.target.value })} className={`${inputCls} min-h-[80px]`} data-testid="input-address-line" /></label>
+        <label className="block"><span className={fieldLabel}>State</span>
+          <select required value={a.state} onChange={(e) => set({ state: e.target.value })} className={inputCls} data-testid="select-address-state">
+            <option value="">Choose state</option>
+            {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {a.state && !INDIAN_STATES.includes(a.state as (typeof INDIAN_STATES)[number]) ? <option value={a.state}>{a.state}</option> : null}
+          </select>
+        </label>
+        <label className="block"><span className={fieldLabel}>City</span>
+          <input required list="address-cities" value={a.city} onChange={(e) => set({ city: e.target.value })} className={inputCls} data-testid="input-address-city" />
+          <datalist id="address-cities">{cities.map((c) => <option key={c} value={c} />)}</datalist>
+        </label>
+        <label className="block"><span className={fieldLabel}>Pincode</span><input required inputMode="numeric" maxLength={6} value={a.pincode} onChange={(e) => set({ pincode: e.target.value.replace(/\D/g, '') })} className={inputCls} data-testid="input-address-pincode" /></label>
+        <label className="flex items-center gap-2.5 self-end pb-2.5 text-sm text-[#4a3530]"><input type="checkbox" checked={a.isDefault} onChange={(e) => set({ isDefault: e.target.checked })} className="size-4 accent-[#67232d]" /> Use as my default address</label>
+      </div>
+      {error ? <p className="mt-3 text-sm text-[#b83a36]">{error}</p> : null}
+      <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+        <button type="button" onClick={onCancel} className={btnSoft}>Cancel</button>
+        <button type="submit" disabled={saving} className={btnPrimary} data-testid="button-save-address">{saving ? 'Saving…' : 'Save address'}</button>
+      </div>
+    </form>
+  );
+}
+
+function Addresses({ me, addresses, loading }: { me: Me; addresses: SavedAddress[] | undefined; loading: boolean }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<'new' | string | null>(null);
+  const update = (list: SavedAddress[]) => queryClient.setQueryData(['account-addresses'], list);
+  const save = useMutation({
+    mutationFn: (a: AddressDraft) => (editing && editing !== 'new' ? api<SavedAddress[]>(`/addresses/${editing}`, a, 'PUT') : api<SavedAddress[]>('/addresses', a)),
+    onSuccess: (list) => { update(list); setEditing(null); },
+  });
+  const makeDefault = useMutation({ mutationFn: (id: string) => api<SavedAddress[]>(`/addresses/${id}/default`, {}), onSuccess: update });
+  const remove = useMutation({ mutationFn: (id: string) => api<SavedAddress[]>(`/addresses/${id}`, {}, 'DELETE'), onSuccess: update });
+
+  const blank: AddressDraft = { label: 'Home', name: me.name ?? '', phone: me.phone, address: '', city: '', state: '', pincode: '', isDefault: !addresses?.length };
+  const open = (id: 'new' | string) => { save.reset(); setEditing(id); };
+
+  return (
+    <>
+      <p className="flex items-center gap-2 font-semibold text-[#67232d]"><MapPin size={17} /> Delivery</p>
+      <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="serif text-3xl text-[#2b1a17] sm:text-4xl">Saved Addresses</h1>
+          <p className="mt-2 text-[#775e53]">Your default address fills in automatically at checkout when you're signed in.</p>
+        </div>
+        {editing === null ? <button type="button" onClick={() => open('new')} className={btnPrimary} data-testid="button-add-address"><Plus size={16} /> Add New Address</button> : null}
+      </div>
+
+      <div className="mt-6 space-y-4">
+        {editing === 'new' ? <AddressForm initial={blank} onCancel={() => setEditing(null)} onSave={(a) => save.mutate(a)} saving={save.isPending} error={save.error?.message ?? null} /> : null}
+        {loading ? <p className="py-10 text-center text-sm text-[#9a7564]">Loading your addresses…</p> : null}
+        {!loading && addresses?.length === 0 && editing !== 'new' ? (
+          <div className={`${card} p-10 text-center text-sm text-[#9a7564]`}>
+            <MapPin size={26} className="mx-auto mb-3 text-[#c9a15a]" />
+            No saved addresses yet. Add one to check out faster.
+          </div>
+        ) : null}
+        <div className="grid gap-4 md:grid-cols-2">
+          {addresses?.map((a) => (editing === a.id ? (
+            <div key={a.id} className="md:col-span-2">
+              <AddressForm initial={a} onCancel={() => setEditing(null)} onSave={(d) => save.mutate(d)} saving={save.isPending} error={save.error?.message ?? null} />
+            </div>
+          ) : (
+            <article key={a.id} className={`${card} flex flex-col p-5 sm:p-6 ${a.isDefault ? 'ring-2 ring-[#67232d]/70' : ''}`} data-testid={`card-address-${a.id}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#f4ebdf] px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-[#67232d]">{a.label}</span>
+                  {a.isDefault ? <span className="flex items-center gap-1 rounded-full bg-[#eef5ec] px-3 py-1 text-[11px] font-bold uppercase tracking-[.08em] text-[#2f6b46]"><Star size={11} /> Default</span> : null}
+                </span>
+              </div>
+              <p className="mt-4 font-semibold text-[#2b1a17]">{a.name}</p>
+              <p className="mt-0.5 text-sm text-[#775e53]">+91 {a.phone}</p>
+              <p className="mt-3 flex-1 leading-relaxed text-[#4a3530]">{a.address}<br />{a.city}, {a.state} - {a.pincode}</p>
+              <div className="mt-5 flex flex-wrap gap-2 border-t border-[#f1e7da] pt-4">
+                <button type="button" onClick={() => open(a.id)} className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold text-[#67232d] hover:bg-[#f4ebdf]"><Pencil size={14} /> Edit</button>
+                <button type="button" disabled={remove.isPending} onClick={() => { if (window.confirm('Delete this address?')) remove.mutate(a.id); }} className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold text-[#b83a36] hover:bg-[#b83a36]/5"><Trash2 size={14} /> Delete</button>
+                {!a.isDefault ? <button type="button" disabled={makeDefault.isPending} onClick={() => makeDefault.mutate(a.id)} className="ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold text-[#2f6b46] hover:bg-[#eef5ec]"><Star size={14} /> Set as default</button> : null}
+              </div>
+            </article>
+          )))}
+        </div>
+        {remove.error || makeDefault.error ? <p className="text-sm text-[#b83a36]">{(remove.error ?? makeDefault.error)?.message}</p> : null}
+      </div>
+    </>
+  );
+}
+
+// ---------- Profile ----------
+
+function Profile({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(me.name ?? '');
+  const [email, setEmail] = useState(me.email ?? '');
+  const save = useMutation({
+    mutationFn: () => api<Me>('/profile', { name, email }, 'PUT'),
+    onSuccess: (updated) => queryClient.setQueryData(['account-me'], updated),
+  });
+  const changed = name.trim() !== (me.name ?? '') || email.trim() !== (me.email ?? '');
+
+  return (
+    <>
+      <p className="flex items-center gap-2 font-semibold text-[#67232d]"><UserRound size={17} /> Account</p>
+      <h1 className="serif mt-2 text-3xl text-[#2b1a17] sm:text-4xl">My Profile</h1>
+      <p className="mt-2 text-[#775e53]">The name and email we use for your orders and invoices.</p>
+
+      <div className="mt-6 grid items-start gap-6 xl:grid-cols-[1.4fr_1fr]">
+        <form className={`${card} p-5 sm:p-7`} onSubmit={(e) => { e.preventDefault(); save.mutate(); }} data-testid="form-profile">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block sm:col-span-2"><span className={fieldLabel}>Full name</span><input required value={name} onChange={(e) => { setName(e.target.value); save.reset(); }} className={inputCls} data-testid="input-profile-name" /></label>
+            <label className="block"><span className={fieldLabel}>Mobile number</span>
+              <div className={`${inputCls} flex items-center justify-between bg-[#f9f5ef]`}><span>+91 {me.phone}</span><span className="flex items-center gap-1 text-xs font-semibold text-[#2f6b46]"><ShieldCheck size={14} /> Verified</span></div>
+            </label>
+            <label className="block"><span className={fieldLabel}>Email (for invoices)</span><input type="email" value={email} onChange={(e) => { setEmail(e.target.value); save.reset(); }} placeholder="you@example.com" className={inputCls} data-testid="input-profile-email" /></label>
+          </div>
+          <p className="mt-3 text-xs text-[#9a7564]">Your mobile number is your login, so it can't be changed here. To use a different number, place an order with it and sign in with that number.</p>
+          {save.isError ? <p className="mt-3 text-sm text-[#b83a36]">{save.error.message}</p> : null}
+          {save.isSuccess ? <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-[#2f6b46]"><CheckCircle2 size={15} /> Saved</p> : null}
+          <div className="mt-5 flex justify-end"><button type="submit" disabled={!changed || save.isPending} className={btnPrimary} data-testid="button-save-profile">{save.isPending ? 'Saving…' : 'Save changes'}</button></div>
+        </form>
+
+        <section className={`${card} p-5 sm:p-7`}>
+          <h2 className="flex items-center gap-2.5 text-lg font-semibold text-[#2b1a17]"><ShieldCheck size={19} className="text-[#2f6b46]" /> Sign-in & Security</h2>
+          <p className="mt-3 text-sm leading-relaxed text-[#4a3530]">There's no password on your account. Each time you sign in, we send a one-time 6-digit code to your WhatsApp. Nobody can sign in without your phone.</p>
+          <dl className="mt-4 space-y-2 border-t border-[#f1e7da] pt-4 text-sm">
+            <div className="flex justify-between gap-3"><dt className="text-[#775e53]">Sign-in method</dt><dd className="flex items-center gap-1.5 font-semibold text-[#2b1a17]"><MessageCircle size={14} className="text-[#128c4a]" /> WhatsApp code</dd></div>
+            {me.lastLoginAt ? <div className="flex justify-between gap-3"><dt className="text-[#775e53]">Last sign-in</dt><dd className="text-[#2b1a17]">{dateTime(me.lastLoginAt)}</dd></div> : null}
+            <div className="flex justify-between gap-3"><dt className="text-[#775e53]">Member since</dt><dd className="text-[#2b1a17]">{longDate(me.memberSince)}</dd></div>
+          </dl>
+          <button type="button" onClick={onSignOut} className="mt-5 flex w-full items-center justify-center gap-2 rounded-full border border-[#b83a36]/30 px-5 py-2.5 text-sm font-semibold text-[#b83a36] hover:bg-[#b83a36]/5"><LogOut size={15} /> Sign out of this device</button>
+        </section>
+      </div>
+    </>
+  );
+}
+
 // ---------- Page ----------
 
 // The view lives in the URL (?view=orders, ?order=19777) so back/forward and refresh behave.
@@ -626,9 +829,10 @@ function readView(): View {
   const params = new URLSearchParams(window.location.search);
   const order = params.get('order');
   if (order) return { page: 'order', orderNumber: order };
-  return params.get('view') === 'orders' ? { page: 'orders' } : { page: 'dashboard' };
+  const page = params.get('view');
+  return page === 'orders' || page === 'addresses' || page === 'profile' ? { page } : { page: 'dashboard' };
 }
-const urlFor = (view: View) => (view.page === 'order' ? `/account?order=${encodeURIComponent(view.orderNumber)}` : view.page === 'orders' ? '/account?view=orders' : '/account');
+const urlFor = (view: View) => (view.page === 'order' ? `/account?order=${encodeURIComponent(view.orderNumber)}` : view.page === 'dashboard' ? '/account' : `/account?view=${view.page}`);
 
 export function AccountPage() {
   const [, navigate] = useLocation();
@@ -649,10 +853,12 @@ export function AccountPage() {
 
   const me = useQuery({ queryKey: ['account-me'], queryFn: () => api<Me>('/me'), retry: false });
   const orders = useQuery({ queryKey: ['account-orders'], queryFn: () => api<AccountOrder[]>('/orders'), enabled: me.isSuccess, refetchInterval: 60_000 });
+  const addresses = useQuery({ queryKey: ['account-addresses'], queryFn: () => api<SavedAddress[]>('/addresses'), enabled: me.isSuccess });
   const signedIn = () => { void queryClient.invalidateQueries({ queryKey: ['account-me'] }); void queryClient.invalidateQueries({ queryKey: ['account-orders'] }); };
   const signOut = async () => {
     await api('/logout', {}).catch(() => undefined);
     queryClient.removeQueries({ queryKey: ['account-orders'] });
+    queryClient.removeQueries({ queryKey: ['account-addresses'] });
     window.history.replaceState(null, '', '/account');
     setView({ page: 'dashboard' });
     await queryClient.resetQueries({ queryKey: ['account-me'] });
@@ -661,15 +867,18 @@ export function AccountPage() {
   const selected = view.page === 'order' ? orders.data?.find((o) => o.orderNumber === view.orderNumber) : undefined;
 
   let content: ReactNode = null;
-  if (orders.isLoading) content = <p className="py-16 text-center text-sm text-[#9a7564]">Loading your orders…</p>;
+  // Addresses and profile don't need the orders, so they show even while orders load.
+  if (me.data && view.page === 'addresses') content = <Addresses me={me.data} addresses={addresses.data} loading={addresses.isLoading} />;
+  else if (me.data && view.page === 'profile') content = <Profile key={`${me.data.name}|${me.data.email}`} me={me.data} onSignOut={signOut} />;
+  else if (orders.isLoading) content = <p className="py-16 text-center text-sm text-[#9a7564]">Loading your orders…</p>;
   else if (orders.isError) content = <p className="py-16 text-center text-sm text-[#b83a36]">{orders.error.message}</p>;
   else if (orders.data && me.data) {
-    if (view.page === 'dashboard') content = <Dashboard me={me.data} orders={orders.data} go={go} />;
+    if (view.page === 'dashboard') content = <Dashboard me={me.data} orders={orders.data} addresses={addresses.data} go={go} />;
     else if (view.page === 'orders') content = <OrdersList orders={orders.data} go={go} />;
     else if (selected) content = <OrderDetail order={selected} go={go} onRefresh={() => void orders.refetch()} refreshing={orders.isFetching} />;
     else content = (
       <div className="py-10">
-        <EmptyOrders text={`We couldn't find order #${view.orderNumber} for this number.`} />
+        <EmptyOrders text={`We couldn't find order #${view.page === 'order' ? view.orderNumber : ''} for this number.`} />
         <button type="button" onClick={() => go({ page: 'orders' })} className={`${btnSoft} mt-4`}>Back to My Orders</button>
       </div>
     );

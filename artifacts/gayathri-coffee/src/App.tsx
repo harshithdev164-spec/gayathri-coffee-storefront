@@ -32,7 +32,7 @@ import CircularCarousel from './components/CircularCarousel';
 import lottie from 'lottie-web';
 import { useListProducts, useGetCustomRoastPrices, getGetCustomRoastPricesQueryKey, useGetShiprocketCouriers, getGetShiprocketCouriersQueryKey, useGetShippingSettings, useGetIndiaPostRate, getGetIndiaPostRateQueryKey, useCreateOrder, useGetPaymentSettings, useCreateRazorpayOrder, type ProductWithDetails } from '@workspace/api-client-react';
 import { AdminLoginPage, AdminPage } from './Admin';
-import { AccountPage } from './Account';
+import { AccountPage, type SavedAddress } from './Account';
 import { ALL_CITIES, CITIES_BY_STATE, INDIAN_STATES, stateForCity } from './indian-cities';
 import { TypeAhead } from './components/type-ahead';
 import { usePlaceSearch } from './place-search';
@@ -2181,6 +2181,36 @@ function CheckoutPage() {
 
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
+  // Signed-in customers (My Account) get their default saved address filled in, and can pick another one.
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [chosenAddressId, setChosenAddressId] = useState<string | null>(null);
+  const typedRef = useRef(false);
+  useEffect(() => { if (fullName || address || pincode) typedRef.current = true; }, [fullName, address, pincode]);
+  const applySavedAddress = (a: SavedAddress) => {
+    setChosenAddressId(a.id);
+    setFullName(a.name); setPhone(a.phone); setAddress(a.address); setCity(a.city); setState(a.state); setPincode(a.pincode);
+  };
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const me = await fetch('/api/account/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!me || cancelled) return;
+      const list: SavedAddress[] = await fetch('/api/account/addresses', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+      if (cancelled) return;
+      setSavedAddresses(list);
+      if (me.email) setEmail((current) => current || me.email);
+      const preferred = list.find((a) => a.isDefault) ?? list[0];
+      // Only fill an empty form - never overwrite what the customer already typed.
+      if (typedRef.current) return;
+      if (preferred) applySavedAddress(preferred);
+      else {
+        if (me.name) setFullName((current) => current || me.name);
+        setPhone((current) => current || me.phone);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
   const totalWeightGrams = cart.reduce((sum, item) => sum + item.product.weightGrams * item.quantity, 0);
   const pincodeValid = /^\d{6}$/.test(pincode.trim());
@@ -2374,6 +2404,20 @@ function CheckoutPage() {
           <div className="space-y-6">
             <div className="rounded-[1.5rem] border border-[#decdb9] bg-white p-6 sm:p-8">
               <p className="mono text-[10px] uppercase tracking-[.18em] text-[#9a7564]">Delivery details</p>
+              {savedAddresses.length > 0 ? (
+                <div className="mt-4" data-testid="list-checkout-saved-addresses">
+                  <p className="text-xs text-[#775e53]">Deliver to a saved address <a href="/account?view=addresses" className="ml-1 font-semibold text-[#67232d] underline">Manage</a></p>
+                  <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                    {savedAddresses.map((a) => (
+                      <button key={a.id} type="button" onClick={() => applySavedAddress(a)} className={`min-w-[180px] max-w-[240px] shrink-0 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${chosenAddressId === a.id ? 'border-[#67232d] bg-[#67232d]/5' : 'border-[#decdb9] hover:border-[#c9a15a]'}`}>
+                        <span className="block font-semibold text-[#67232d]">{a.label}{a.isDefault ? ' · Default' : ''}</span>
+                        <span className="mt-0.5 block truncate text-[#775e53]">{a.name} · {a.address}</span>
+                        <span className="block truncate text-[#9a7564]">{a.city} - {a.pincode}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <label className="block sm:col-span-2">
                   <span className="mono text-[10px] uppercase tracking-[.14em] text-[#9a7564]">Full name</span>
