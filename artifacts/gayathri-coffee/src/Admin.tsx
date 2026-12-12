@@ -1321,18 +1321,22 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
   }
   const sorted = [...groups.entries()].sort(([ak, a], [bk, b]) => (ak === '' ? 1 : bk === '' ? -1 : a.name.localeCompare(b.name)));
 
-  // Order: order no., bill, date, customer, phone, address, weight, total, then the tax split, then everything else.
-  const columns = ['Order #', 'Bill no.', 'Date', 'Customer', 'Phone', 'Address', 'Weight (kg)', 'Quantity', 'Total price (with shipping)', 'Total price (without shipping)', 'CGST', 'SGST', 'IGST', 'City', 'Pincode', 'Items', 'Delivery via', 'Tracking ID', 'Payment method', 'Payment status', 'Status'];
-  const WEIGHT_COL = 6;
-  const MONEY_COLS = [8, 9, 10, 11, 12];
-  const blanks = (n: number) => Array<string>(n).fill('');
+  // Same 31 columns, in the same order, as the main order export.
+  const columns = EXPORT_COLUMNS.map((column) => column.header);
+  const WEIGHT_COL = EXPORT_COLUMNS.findIndex((column) => column.header === 'Weight');
+  const COUNT_COL = EXPORT_COLUMNS.findLastIndex((column) => column.header === 'Items'); // the number-of-items column
+  const MONEY_COLS = EXPORT_COLUMNS.flatMap((column, c) => (column.money ? [c] : []));
   const round = (n: number) => Math.round(n * 100) / 100;
   const qtyOf = (o: OrderWithItems) => o.items.reduce((s, item) => s + item.quantity, 0);
   const sumOf = (list: OrderWithItems[], pick: (o: OrderWithItems) => number) => round(list.reduce((s, o) => s + pick(o), 0));
-  const totalsRow = (label: string, list: OrderWithItems[]) => [
-    label, ...blanks(5), kg(list.reduce((s, o) => s + orderWeightGrams(o), 0)), sumOf(list, qtyOf),
-    sumOf(list, (o) => o.total), sumOf(list, (o) => o.total - o.shippingFee), sumOf(list, (o) => o.cgstAmount), sumOf(list, (o) => o.sgstAmount), sumOf(list, (o) => o.igstAmount),
-  ];
+  // Subtotal row: label in the first column, sums under weight, money columns and item count.
+  const totalsRow = (label: string, list: OrderWithItems[]) => EXPORT_COLUMNS.map((column, c): string | number => {
+    if (c === 0) return label;
+    if (c === WEIGHT_COL) return kg(list.reduce((s, o) => s + orderWeightGrams(o), 0));
+    if (c === COUNT_COL) return sumOf(list, qtyOf);
+    if (column.money) return sumOf(list, (o) => Number(column.value(o)) || 0);
+    return '';
+  });
   const aoa: (string | number)[][] = [];
   const headingRows: number[] = [];
   const numberRows: number[] = []; // rows holding weight / money values
@@ -1343,29 +1347,7 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
     aoa.push(columns);
     for (const order of group.orders) {
       numberRows.push(aoa.length);
-      aoa.push([
-        order.orderNumber,
-        order.invoiceNumber ?? '',
-        new Date(order.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
-        order.customerName,
-        order.phone,
-        order.address.replace(/\s*[\r\n]+\s*/g, ', '),
-        kg(orderWeightGrams(order)),
-        qtyOf(order),
-        order.total,
-        round(order.total - order.shippingFee),
-        order.cgstAmount,
-        order.sgstAmount,
-        order.igstAmount,
-        order.city,
-        order.pincode,
-        order.items.map((item) => `${item.quantity}x ${item.name}`).join(', '),
-        carrierLabel(order.shippingMethod),
-        order.trackingNumber ?? '',
-        order.paymentMethod,
-        order.paymentStatus,
-        order.status,
-      ]);
+      aoa.push(EXPORT_COLUMNS.map((column) => column.value(order)));
     }
     numberRows.push(aoa.length);
     aoa.push(totalsRow(`Total - ${group.name}`, group.orders));
@@ -1375,7 +1357,7 @@ function exportOrdersByStateToExcel(orders: OrderWithItems[], fileSuffix?: strin
   aoa.push(totalsRow('Grand total', orders));
 
   const worksheet = XLSX.utils.aoa_to_sheet(aoa);
-  worksheet['!cols'] = [10, 10, 12, 24, 15, 40, 12, 9, 16, 16, 10, 10, 10, 16, 10, 60, 12, 18, 15, 14, 12].map((wch) => ({ wch }));
+  worksheet['!cols'] = EXPORT_COLUMNS.map((column) => ({ wch: column.width }));
   worksheet['!merges'] = headingRows.map((r) => ({ s: { r, c: 0 }, e: { r, c: columns.length - 1 } }));
   for (const r of numberRows) {
     const w = worksheet[XLSX.utils.encode_cell({ r, c: WEIGHT_COL })]; if (w) w.z = '#,##0.000';
