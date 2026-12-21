@@ -972,7 +972,7 @@ function OrderDetailModal({ order, onClose, onEdit }: { order: OrderWithItems; o
               <div><dt className="text-[#9a7564]">Payment</dt><dd className="font-semibold text-[#67232d]">{order.paymentMethod} · <span className="capitalize">{order.paymentStatus}</span></dd></div>
               <div><dt className="text-[#9a7564]">Razorpay payment ID</dt><dd className="break-all font-semibold text-[#67232d]">{order.razorpayPaymentId ?? '—'}</dd></div>
               <div><dt className="text-[#9a7564]">Customer email</dt><dd className="break-all font-semibold text-[#67232d]">{order.email ?? '—'}</dd></div>
-              <div><dt className="text-[#9a7564]">Delivery</dt><dd className="font-semibold text-[#67232d]">{order.shippingMethod === 'shiprocket' ? 'Fast delivery (Shiprocket)' : order.shippingMethod === 'india_post' ? 'Standard delivery (India Post)' : 'Collected in store'}</dd></div>
+              <div><dt className="text-[#9a7564]">Delivery</dt><dd className="font-semibold text-[#67232d]">{order.shippingMethod === 'shiprocket' ? 'Fast delivery (Shiprocket)' : order.shippingMethod === 'india_post' ? 'Standard delivery (India Post)' : order.shippingMethod === 'transport' ? `${order.courierName || 'Other transport'}${order.trackingNumber ? ` · LR ${order.trackingNumber}` : ''}` : 'Collected in store'}</dd></div>
               <div><dt className="text-[#9a7564]">Order source</dt><dd className="font-semibold text-[#67232d]">{order.source === 'offline' ? 'Offline (added by hand)' : 'Website'}</dd></div>
             </dl>
           </div>
@@ -2247,14 +2247,15 @@ function WhatsAppChatsView() {
 const OFFLINE_CHANNELS = ['Walk-in · Mysuru shop', 'Walk-in · Bengaluru branch', 'Phone call', 'WhatsApp', 'Other'];
 const OFFLINE_PAYMENT_METHODS = ['Cash', 'UPI', 'Card', 'Bank transfer', 'Pay later'];
 
-type DeliveryChoice = 'pickup' | 'india_post' | 'shiprocket';
+type DeliveryChoice = 'pickup' | 'india_post' | 'shiprocket' | 'transport';
 
 const DELIVERY_CHOICES: { id: DeliveryChoice; label: string; hint: string }[] = [
   { id: 'pickup', label: 'Collected in store', hint: 'Handed over now — nothing to ship' },
   { id: 'india_post', label: 'Courier — India Post', hint: 'Add the tracking code later from the order' },
+  { id: 'transport', label: 'Other courier / transport', hint: 'Private courier, lorry or bus parcel' },
 ];
 
-const carrierLabel = (method: string) => (method === 'shiprocket' ? 'Shiprocket' : method === 'india_post' ? 'India Post' : 'In-store');
+const carrierLabel = (method: string) => (method === 'shiprocket' ? 'Shiprocket' : method === 'india_post' ? 'India Post' : method === 'transport' ? 'Transport' : 'In-store');
 
 function variantSizeLabel(category: string, grams: number): string {
   if (category === 'Decoction') return `${grams} ml`;
@@ -2286,6 +2287,9 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const [email, setEmail] = useState(editing?.email ?? '');
   const [channel, setChannel] = useState(parsedNotes.channel);
   const [delivery, setDelivery] = useState<DeliveryChoice>((editing?.shippingMethod as DeliveryChoice | undefined) ?? 'pickup');
+  // Only for "Other courier / transport": who is carrying it and their LR / docket number.
+  const [transporter, setTransporter] = useState(editing?.shippingMethod === 'transport' ? editing.courierName ?? '' : '');
+  const [docketNumber, setDocketNumber] = useState(editing?.shippingMethod === 'transport' ? editing.trackingNumber ?? '' : '');
   const [address, setAddress] = useState(editing?.address ?? '');
   const [city, setCity] = useState(editing?.city ?? '');
   const [state, setState] = useState(editing ? (editing.state ?? '') : 'Karnataka');
@@ -2363,6 +2367,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
     const filled = items.filter((item) => item.name.trim());
     if (filled.length === 0) { setError('Add at least one item.'); return; }
     if (!asDraft && delivery !== 'pickup' && (!address.trim() || !pincode.trim())) { setError('Add the delivery address and pincode for a courier order.'); return; }
+    if (!asDraft && delivery === 'transport' && !transporter.trim()) { setError('Enter the courier or transport name.'); return; }
     if (!asDraft && billDifferent && (!billingAddress.trim() || !billingPincode.trim())) { setError('Add the billing address and pincode, or untick "Bill to a different address".'); return; }
     if (!asDraft && notifyCustomer && !phone.trim() && !email.trim()) { setError('Add a mobile number or email to send the customer a confirmation.'); return; }
 
@@ -2386,6 +2391,8 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
           billingPincode: billDifferent ? billingPincode.trim() : null,
           items: filled.map((item) => ({ productVariantId: item.variantId, name: item.grind ? `${item.name.trim()} · ${item.grind}` : item.name.trim(), price: num(item.price), quantity: Math.max(1, num(item.quantity)) })),
           shippingMethod: delivery,
+          courierName: delivery === 'transport' ? transporter.trim() || null : null,
+          trackingNumber: delivery === 'transport' ? docketNumber.trim() || null : null,
           shippingFee: num(shippingFee),
           packagingFee: num(packagingFee),
           paymentMethod,
@@ -2438,7 +2445,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
 
           <section className="rounded-xl border border-[#decdb9] bg-white p-4">
             <p className={label}>{isOnline ? 'Delivery address' : 'Delivery'}</p>
-            <div className={`mt-2 grid gap-2 sm:grid-cols-2 ${isOnline ? 'hidden' : ''}`}>
+            <div className={`mt-2 grid gap-2 sm:grid-cols-3 ${isOnline ? 'hidden' : ''}`}>
               {deliveryChoices.map((choice) => (
                 <button key={choice.id} type="button" onClick={() => changeDelivery(choice.id)} className={`rounded-xl border px-3 py-3 text-left transition-colors ${delivery === choice.id ? 'border-[#67232d] bg-[#67232d] text-[#f9e7c5]' : 'border-[#decdb9] text-[#775e53] hover:border-[#c9a15a]'}`} data-testid={`button-manual-delivery-${choice.id}`}>
                   <span className="block text-xs font-semibold">{choice.label}</span>
@@ -2448,6 +2455,12 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
             </div>
             {delivery !== 'pickup' ? (
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {delivery === 'transport' ? (
+                  <>
+                    <label className="block"><span className="text-xs text-[#775e53]">Courier / transport name *</span><input value={transporter} onChange={(e) => setTransporter(e.target.value)} placeholder="e.g. VRL Logistics, KPN Travels" className={field} data-testid="input-manual-transporter" /></label>
+                    <label className="block"><span className="text-xs text-[#775e53]">LR / docket number</span><input value={docketNumber} onChange={(e) => setDocketNumber(e.target.value)} placeholder="Can be added later" className={field} data-testid="input-manual-docket" /></label>
+                  </>
+                ) : null}
                 <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">Delivery address *</span><textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={2} className={field} data-testid="input-manual-address" /></label>
                 <div className="block"><span className="text-xs text-[#775e53]">City</span>
                   <TypeAhead
@@ -2727,7 +2740,7 @@ function ExportDialog({ orders, initial, onClose, stateWise = false }: { orders:
               </select>
             </label>
             <label className="block"><span className="text-xs text-[#775e53]">Delivery</span>
-              <select value={f.delivery} onChange={(e) => set({ delivery: e.target.value })} className={field}><option value="all">All delivery types</option><option value="india_post">India Post</option><option value="shiprocket">Shiprocket</option><option value="pickup">Collected in store</option></select>
+              <select value={f.delivery} onChange={(e) => set({ delivery: e.target.value })} className={field}><option value="all">All delivery types</option><option value="india_post">India Post</option><option value="shiprocket">Shiprocket</option><option value="pickup">Collected in store</option><option value="transport">Other courier / transport</option></select>
             </label>
             <label className="block"><span className="text-xs text-[#775e53]">Source</span>
               <select value={f.source} onChange={(e) => set({ source: e.target.value })} className={field}><option value="all">Website + offline</option><option value="online">Website only</option><option value="offline">Offline only</option></select>

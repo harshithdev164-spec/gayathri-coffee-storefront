@@ -119,8 +119,11 @@ const ManualOrderBody = z.object({
       }),
     )
     .min(1, "Add at least one item"),
-  // "pickup" = handed over in the shop, nothing to ship.
-  shippingMethod: z.enum(["pickup", "india_post", "shiprocket"]),
+  // "pickup" = handed over in the shop, nothing to ship. "transport" = any other courier or transport
+  // (lorry, bus parcel, private courier), named in courierName, with its LR/docket number if there is one.
+  shippingMethod: z.enum(["pickup", "india_post", "shiprocket", "transport"]),
+  courierName: z.string().trim().max(80).nullish(),
+  trackingNumber: z.string().trim().max(40).nullish(),
   shippingFee: z.number().int().min(0).default(0),
   packagingFee: z.number().int().min(0).default(0),
   paymentMethod: z.string().trim().min(1).max(60),
@@ -172,6 +175,7 @@ router.post("/orders/manual", requirePermission("orders.edit"), async (req, res)
       notes: noteParts.join(" — "),
       subtotal,
       shippingMethod: input.shippingMethod,
+      ...(input.shippingMethod === "transport" ? { courierName: input.courierName || null, trackingNumber: input.trackingNumber || null } : {}),
       shippingFee: input.shippingFee,
       packagingFee: input.packagingFee,
       total,
@@ -247,6 +251,10 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
   const finishingDraft = offline && leavesDraft(existing, input.status);
   const stillDraft = offline && input.status === "draft";
   const invoicePatch = finishingDraft ? { invoiceNumber: await nextInvoiceNumber() } : {};
+  // Transporter name and LR number belong to "transport" orders; switching away from it clears them.
+  const transportPatch = input.shippingMethod === "transport"
+    ? { courierName: input.courierName || null, trackingNumber: input.trackingNumber || null }
+    : existing.shippingMethod === "transport" ? { courierName: null, trackingNumber: null } : {};
 
   const { order, savedItems } = await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -266,6 +274,7 @@ router.put("/orders/:id/manual", requirePermission("orders.edit"), async (req, r
         notes: offline ? noteParts.join(" — ") : input.notes || null,
         subtotal,
         shippingMethod: input.shippingMethod,
+        ...transportPatch,
         shippingFee: input.shippingFee,
         packagingFee: input.packagingFee,
         total,

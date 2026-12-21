@@ -85,7 +85,7 @@ async function orderDetailsText(order: Order): Promise<string> {
     ...items.map((item) => `• ${item.nameSnapshot} × ${item.quantity}`),
     "",
     `Total: ${money(order.total)} (${order.paymentStatus === "paid" ? "paid" : "payment " + order.paymentStatus})`,
-    `Delivery: ${order.shippingMethod === "shiprocket" ? "Fast delivery" : "Standard delivery (India Post)"}`,
+    `Delivery: ${order.shippingMethod === "shiprocket" ? "Fast delivery" : order.shippingMethod === "transport" ? order.courierName || "Courier / transport" : order.shippingMethod === "pickup" ? "Collected in store" : "Standard delivery (India Post)"}`,
     `To: ${order.city} ${order.pincode}`,
   ];
 

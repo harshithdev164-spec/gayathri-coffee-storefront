@@ -33,6 +33,7 @@ export function packingLines(items: { nameSnapshot: string; quantity: number }[]
 export function carrierName(shippingMethod: string): string {
   if (shippingMethod === "shiprocket") return "Shiprocket";
   if (shippingMethod === "india_post") return "India Post";
+  if (shippingMethod === "transport") return "Other transport";
   return "Store pickup";
 }
 
