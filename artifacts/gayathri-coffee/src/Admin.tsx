@@ -2524,7 +2524,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
                       <option value="custom">Custom item (type a name)</option>
                     </select>
                     {item.choice === 'custom' || item.choice === '' ? (
-                      <input value={item.name} onChange={(e) => setItem(item.key, { name: e.target.value })} placeholder="Item name" className="mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-xs outline-none" />
+                      <input value={item.name} onChange={(e) => setItem(item.key, { name: e.target.value })} placeholder="Item name and size, e.g. Arabica 500 g" className="mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-xs outline-none" />
                     ) : null}
                     <select value={item.grind} onChange={(e) => setItem(item.key, { grind: e.target.value })} className="mt-1.5 w-full rounded-lg border border-[#decdb9] bg-white px-2 py-2 text-xs outline-none" data-testid="select-manual-grind">
                       <option value="">Grind: not specified</option>
@@ -2623,6 +2623,11 @@ const placeKey = (value: string | null | undefined) => (value ?? '').trim().toLo
 // Weight of what was ordered, read from the pack size inside each item's name ("Pure Coffee · 500 g · Coarse").
 // Same rules as the server (item-format.ts): kg/l = 1000 g, ml counts as g, an unknown size counts as 0.
 const SIZE_PART = /^(\d+(?:\.\d+)?)\s*(g|gm|gms|gram|grams|kg|kgs|ml|l|ltr)$/i;
+const GLUED_SIZE_PART = /^(.*?\S)\s*?(\d+(?:\.\d+)?)\s*(g|gm|gms|gram|grams|kg|kgs|ml|l|ltr)$/i;
+const packSizeGrams = (value: number, unit: string) => {
+  const u = unit.toLowerCase();
+  return u.startsWith('k') || u === 'l' || u === 'ltr' ? value * 1000 : value;
+};
 function itemPack(name: string): { size: string | null; grams: number; product: string } {
   const parts = name.split(/\s+·\s+/).map((part) => part.trim()).filter(Boolean);
   const rest: string[] = [];
@@ -2636,7 +2641,20 @@ function itemPack(name: string): { size: string | null; grams: number; product: 
       grams = unit.startsWith('k') || unit === 'l' || unit === 'ltr' ? Number(match[1]) * 1000 : Number(match[1]);
     } else if (!/(grind|coarse|medium|fine|roasted beans|whole bean)/i.test(part) || rest.length === 0) rest.push(part);
   }
-  return { size, grams, product: rest.join(' · ') || name };
+  if (!size) {
+    // A size typed onto the end of a name: "Arabica 1kg", "Filter coffee 500 g".
+    for (let i = 0; i < rest.length && !size; i++) {
+      const glued = rest[i]!.match(GLUED_SIZE_PART);
+      if (glued) {
+        size = `${glued[2]} ${glued[3]!.toLowerCase()}`;
+        grams = packSizeGrams(Number(glued[2]), glued[3]!);
+        rest[i] = glued[1]!.trim();
+      }
+    }
+  }
+  // Custom roasts are only sold in 1 kg; early orders saved the blend without the size.
+  if (!size && /^custom blend\b/i.test(name.trim())) { size = '1 kg'; grams = 1000; }
+  return { size, grams, product: rest.filter(Boolean).join(' · ') || name };
 }
 const orderWeightGrams = (order: OrderWithItems) => order.items.reduce((sum, item) => sum + itemPack(item.name).grams * item.quantity, 0);
 const kg = (grams: number) => Math.round(grams) / 1000;
