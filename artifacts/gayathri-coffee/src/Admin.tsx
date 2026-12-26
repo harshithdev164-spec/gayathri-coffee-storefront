@@ -2318,7 +2318,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
   const editingDraft = editing?.status === 'draft';
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending'>(editing && !editingDraft ? (editing.paymentStatus === 'paid' ? 'paid' : 'pending') : 'paid');
   const [status, setStatus] = useState(editingDraft ? (editing?.shippingMethod === 'pickup' ? 'delivered' : 'confirmed') : editing?.status ?? 'delivered');
-  const [orderDate, setOrderDate] = useState(() => originalDate ?? new Date().toISOString().slice(0, 10));
+  const [orderDate, setOrderDate] = useState(() => originalDate ?? istToday());
   const [notes, setNotes] = useState(parsedNotes.notes);
   const [notifyCustomer, setNotifyCustomer] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2553,7 +2553,7 @@ function ManualOrderModal({ onClose, onCreated, editing }: { onClose: () => void
               {isOnline ? null : <><label className="block"><span className="text-xs text-[#775e53]">Paid by</span><select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className={field}>{OFFLINE_PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select></label>
               <label className="block"><span className="text-xs text-[#775e53]">Payment</span><select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value as 'paid' | 'pending')} className={field}><option value="paid">Paid</option><option value="pending">Pending</option></select></label>
               <label className="block"><span className="text-xs text-[#775e53]">Order status</span><select value={status} onChange={(e) => setStatus(e.target.value)} className={`${field} capitalize`}>{['pending', 'confirmed', 'shipped', 'delivered'].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
-              <label className="block"><span className="text-xs text-[#775e53]">Order date</span><input type="date" value={orderDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setOrderDate(e.target.value)} className={field} /></label></>}
+              <label className="block"><span className="text-xs text-[#775e53]">Order date</span><input type="date" value={orderDate} max={istToday()} onChange={(e) => setOrderDate(e.target.value)} className={field} /></label></>}
               <label className="block sm:col-span-2"><span className="text-xs text-[#775e53]">{isOnline ? 'Delivery notes (optional)' : 'Notes (optional)'}</span><textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className={field} /></label>
             </div>
             {editing ? null : <label className="mt-3 flex items-start gap-2 text-xs text-[#775e53]">
