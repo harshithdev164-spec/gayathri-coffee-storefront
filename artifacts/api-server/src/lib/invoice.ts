@@ -50,15 +50,16 @@ const copyLabel = (index: number) => COPY_LABELS[index] ?? "EXTRA COPY";
 
 export async function generateInvoicePdf(order: Order, items: OrderItem[], copies = 1): Promise<Uint8Array> {
   const businessName = process.env.INVOICE_BUSINESS_NAME ?? "Gayathri Coffee Works";
-  const businessAddressLines = (process.env.INVOICE_BUSINESS_ADDRESS ?? "No. 7, Duplin Complex, Shivarampet, Mysuru - 570001").split("\n");
+  const businessAddressLines = (process.env.INVOICE_BUSINESS_ADDRESS ?? "33-B, SY NO. 55, Belavadi Industrial Area, Yalawala Hobli, Mysore-570018.").split("\n");
   const businessGstin = process.env.INVOICE_BUSINESS_GSTIN ?? "29AABFG2580N1Z1";
   const businessPan = process.env.INVOICE_BUSINESS_PAN ?? "AABFG2580N";
   // Mobile numbers only - landline numbers (0821 ...) are dropped from the invoice.
-  const businessPhone = (process.env.INVOICE_BUSINESS_PHONE ?? "+91-9141737288")
+  const businessPhone = (process.env.INVOICE_BUSINESS_PHONE ?? "9141737288")
     .split(",")
     .map((n) => n.trim())
-    .filter((n) => /^(\+?91[\s-]?)?[6-9]\d{9}$/.test(n.replace(/[\s-]/g, "").replace(/^\+?91/, "")))
-    .join(", ") || "+91-9141737288";
+    .map((n) => n.replace(/[\s-]/g, "").replace(/^\+?91(?=\d{10}$)/, ""))
+    .filter((n) => /^[6-9]\d{9}$/.test(n))
+    .join(", ") || "9141737288";
   const businessWebsite = process.env.INVOICE_BUSINESS_WEBSITE ?? "www.gayathricoffee.com";
   const businessState = process.env.INVOICE_BUSINESS_STATE ?? "Karnataka";
   const businessStateCode = process.env.INVOICE_BUSINESS_STATE_CODE ?? "29";
@@ -190,10 +191,10 @@ export async function generateInvoicePdf(order: Order, items: OrderItem[], copie
   const businessRows: { text: string; font?: PDFFont; size?: number; color?: ReturnType<typeof rgb> }[] = [
     { text: businessName, font: bold, size: 11, color: maroon },
     ...businessAddressLines.flatMap((l) => wrap(l, LW - 66 - pad, 8.5).map((text) => ({ text, size: 8.5, color: grey }))),
-    { text: `GSTIN/UIN: ${businessGstin}`, size: 8.5, color: grey },
+    { text: `GSTN : ${businessGstin}`, size: 8.5, color: grey },
     { text: `State Name : ${businessState}, Code : ${businessStateCode}`, size: 8.5, color: grey },
-    { text: `Contact : ${businessPhone}`, size: 8.5, color: grey },
-    { text: businessWebsite, size: 8.5, color: grey },
+    { text: `MOB : ${businessPhone}`, size: 8.5, color: grey },
+    { text: `Web : ${businessWebsite}`, size: 8.5, color: grey },
   ];
   const sellerH = Math.max(86, pad * 2 + businessRows.length * LEAD + 4);
   const shipH = partyHeight(shipTo, Boolean(order.state));
